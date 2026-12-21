@@ -16,6 +16,16 @@ import {
   type FullFaqSettings,
 } from '../lib/faq-portal-config.js';
 import { FaqPortalRenderService } from './faq-portal-render.service.js';
+import { buildConvAnalyticsSql } from '../lib/unconverted-analytics.js';
+
+export type FaqTriggerType =
+  | 'auto_on_resolve'
+  | 'auto_idle_sweep'
+  | 'auto_on_lead'
+  | 'manual_conversation'
+  | 'batch_scan'
+  | 'manual_question'
+  | 'keyword_gap';
 
 export type FaqAutomationSettings = FullFaqSettings;
 
@@ -331,21 +341,34 @@ export class FaqService {
 
   private async applyTopicDecision(params: {
     topic: FaqAnalyzeTopicResult;
-    triggerType: 'auto_on_resolve' | 'manual_conversation' | 'batch_scan' | 'manual_question' | 'keyword_gap';
+    triggerType: FaqTriggerType;
     siteId: string | null;
     conversationId: string | null;
     analyzedMessageCount: number;
     inputText: string;
     settings: FaqAutomationSettings;
+    buyerConverted?: boolean;
   }) {
-    const { topic, triggerType, siteId, conversationId, analyzedMessageCount, inputText, settings } = params;
+    const {
+      topic,
+      triggerType,
+      siteId,
+      conversationId,
+      analyzedMessageCount,
+      inputText,
+      settings,
+      buyerConverted = false,
+    } = params;
     const triggerSource =
       triggerType === 'manual_question'
         ? 'question'
         : triggerType === 'keyword_gap'
           ? 'keyword_gap'
           : 'conversation';
+    const isUnattendedAutoSweep =
+      triggerType === 'auto_idle_sweep' || triggerType === 'auto_on_lead';
 
+    let effectiveDecision = topic.decision;
     let targetFaqId: string | null = topic.targetFaqId || null;
     let revisionId: string | null = null;
     let resultingFaq: Record<string, unknown> | null = null;
@@ -353,7 +376,24 @@ export class FaqService {
 
     await this.incrementKeywordHits(topic.matchedKeywordIds || []);
 
-    if (topic.decision === 'create') {
+    let existingForUpdate: Record<string, unknown> | null = null;
+    if (effectiveDecision === 'update' && targetFaqId) {
+      const existingRes = await this.db.pool.query(
+        `SELECT * FROM faq_documents WHERE id = $1 AND tenant_id = $2 AND site_id IS NOT DISTINCT FROM $3`,
+        [targetFaqId, DEFAULT_TENANT_ID, siteId],
+      );
+      existingForUpdate = existingRes.rows[0] || null;
+      if (!existingForUpdate) {
+        if ((topic.answerMd || '').trim()) {
+          effectiveDecision = 'create';
+          targetFaqId = null;
+        } else {
+          targetFaqId = null;
+        }
+      }
+    }
+
+    if (effectiveDecision === 'create') {
       const question = (topic.question || topic.extractedQuestion || inputText).trim();
       const answerMd = (topic.answerMd || '').trim();
       if (!answerMd) {
@@ -364,7 +404,9 @@ export class FaqService {
       const html = renderSafeMarkdownToHtml(answerMd);
 
       const shouldAutoPublish =
-        settings.autoPublishEnabled && Number(topic.confidence) >= settings.autoPublishConfidence;
+        !isUnattendedAutoSweep &&
+        settings.autoPublishEnabled &&
+        Number(topic.confidence) >= settings.autoPublishConfidence;
       const status = shouldAutoPublish ? 'published' : 'pending_review';
       appliedStatus = status;
 
@@ -422,6 +464,7 @@ export class FaqService {
             keywords: topic.matchedKeywords || [],
             confidence: topic.confidence,
             audience: topic.audience || 'public',
+            buyerConverted,
           }),
           shouldAutoPublish ? 'applied' : 'pending_approval',
         ],
@@ -432,37 +475,34 @@ export class FaqService {
       if (shouldAutoPublish && settings.syncToKnowledgeBase) {
         await this.syncFaqToKnowledgeBase(targetFaqId);
       }
-    } else if (topic.decision === 'update' && targetFaqId) {
-      const existingRes = await this.db.pool.query(
-        `SELECT * FROM faq_documents WHERE id = $1 AND tenant_id = $2`,
-        [targetFaqId, DEFAULT_TENANT_ID],
-      );
-      const existing = existingRes.rows[0];
+    } else if (effectiveDecision === 'update' && targetFaqId && existingForUpdate) {
+      const existing = existingForUpdate;
       if (existing) {
         const nextVersion = Number(existing.version || 1) + 1;
-        const newQuestion = (topic.question || existing.question).trim();
-        const newAnswerMd = (topic.answerMd || existing.answer_md).trim();
-        const newSummary = (topic.summary || existing.summary || '').trim();
+        const newQuestion = String(topic.question || existing.question).trim();
+        const newAnswerMd = String(topic.answerMd || existing.answer_md).trim();
+        const newSummary = String(topic.summary || existing.summary || '').trim();
         const mergedKws = Array.from(
-          new Set([...(existing.keywords || []), ...(topic.matchedKeywords || [])]),
+          new Set([...((existing.keywords as string[]) || []), ...(topic.matchedKeywords || [])]),
         ).slice(0, 10);
         const mergedKwIds = Array.from(
-          new Set([...(existing.keyword_ids || []), ...(topic.matchedKeywordIds || [])]),
+          new Set([...((existing.keyword_ids as string[]) || []), ...(topic.matchedKeywordIds || [])]),
         );
         const mergedConvs = conversationId
-          ? Array.from(new Set([...(existing.source_conversation_ids || []), conversationId]))
-          : existing.source_conversation_ids || [];
+          ? Array.from(new Set([...((existing.source_conversation_ids as string[]) || []), conversationId]))
+          : (existing.source_conversation_ids as string[]) || [];
         const mergedKbs = Array.from(
-          new Set([...(existing.source_kb_ids || []), ...(topic.sourceKbIds || [])]),
+          new Set([...((existing.source_kb_ids as string[]) || []), ...(topic.sourceKbIds || [])]),
         );
 
         const audienceRank: Record<string, number> = { public: 0, authenticated: 1, vip: 2 };
         const strictestAudience =
-          (audienceRank[topic.audience] ?? 0) > (audienceRank[existing.audience] ?? 0)
+          (audienceRank[topic.audience] ?? 0) > (audienceRank[String(existing.audience)] ?? 0)
             ? topic.audience
-            : existing.audience;
+            : String(existing.audience);
 
         const shouldAutoApply =
+          !isUnattendedAutoSweep &&
           settings.autoPublishEnabled &&
           !settings.requireReviewForUpdates &&
           Number(topic.confidence) >= settings.autoPublishConfidence;
@@ -488,10 +528,11 @@ export class FaqService {
             newQuestion,
             newAnswerMd,
             JSON.stringify({
-              addedKeywords: mergedKws.filter((k) => !(existing.keywords || []).includes(k)),
-              addedKeywordIds: mergedKwIds.filter((kid) => !(existing.keyword_ids || []).includes(kid)),
+              addedKeywords: mergedKws.filter((k) => !((existing.keywords as string[]) || []).includes(k)),
+              addedKeywordIds: mergedKwIds.filter((kid) => !((existing.keyword_ids as string[]) || []).includes(kid)),
               confidence: topic.confidence,
               audience: strictestAudience,
+              buyerConverted,
             }),
             shouldAutoApply ? 'applied' : 'pending_approval',
           ],
@@ -542,11 +583,13 @@ export class FaqService {
           resultingFaq = touched.rows[0];
         }
       }
-    } else if (topic.decision === 'skip' && targetFaqId) {
-      // Increment hit count and associate conversation with the already-covering FAQ
+    } else if (effectiveDecision === 'skip' && targetFaqId) {
+      // Increment hit count and associate conversation with the already-covering same-site or global FAQ
       const existingRes = await this.db.pool.query(
-        `SELECT id, slug, question, source_conversation_ids FROM faq_documents WHERE id = $1 AND tenant_id = $2`,
-        [targetFaqId, DEFAULT_TENANT_ID],
+        `SELECT id, slug, question, source_conversation_ids
+         FROM faq_documents
+         WHERE id = $1 AND tenant_id = $2 AND (site_id IS NOT DISTINCT FROM $3 OR site_id IS NULL)`,
+        [targetFaqId, DEFAULT_TENANT_ID, siteId],
       );
       const existing = existingRes.rows[0];
       if (existing) {
@@ -561,6 +604,8 @@ export class FaqService {
           [mergedConvs, targetFaqId],
         );
         resultingFaq = touched.rows[0];
+      } else {
+        targetFaqId = null;
       }
     }
 
@@ -582,7 +627,7 @@ export class FaqService {
         topic.extractedQuestion,
         topic.matchedKeywords || [],
         JSON.stringify(topic.candidateFaqs || []),
-        topic.decision,
+        effectiveDecision,
         topic.decisionReason,
         targetFaqId,
         revisionId,
@@ -593,7 +638,7 @@ export class FaqService {
 
     return {
       jobId: jobRes.rows[0].id as string,
-      decision: topic.decision,
+      decision: effectiveDecision,
       decisionReason: topic.decisionReason,
       extractedQuestion: topic.extractedQuestion,
       matchedKeywords: topic.matchedKeywords || [],
@@ -618,18 +663,20 @@ export class FaqService {
 
   async analyzeConversation(
     conversationId: string,
-    triggerType: 'auto_on_resolve' | 'manual_conversation' | 'batch_scan' = 'manual_conversation',
+    triggerType: 'auto_on_resolve' | 'auto_idle_sweep' | 'auto_on_lead' | 'manual_conversation' | 'batch_scan' = 'manual_conversation',
     force = false,
+    opts?: { buyerConverted?: boolean },
   ) {
     const lockKey = `faq:conv:${conversationId}`;
-    const locked = await this.redis.acquireLock(lockKey, 45);
-    if (!locked) {
+    const lockToken = await this.redis.acquireLockToken(lockKey, 45);
+    if (!lockToken) {
       return { skippedByLock: true, conversationId, results: [] };
     }
 
     try {
+      const cAnalytics = buildConvAnalyticsSql('c');
       const convRes = await this.db.pool.query(
-        `SELECT c.id, c.site_id, s.name AS site_name, s.faq_config_json
+        `SELECT c.id, c.site_id, (${cAnalytics.isConverted}) AS is_converted, s.name AS site_name, s.faq_config_json
          FROM conversations c
          JOIN sites s ON s.id = c.site_id
          WHERE c.id = $1 AND c.tenant_id = $2`,
@@ -638,14 +685,24 @@ export class FaqService {
       const conv = convRes.rows[0];
       if (!conv) throw new NotFoundException('Conversation not found');
 
+      const buyerConverted =
+        opts?.buyerConverted !== undefined ? Boolean(opts.buyerConverted) : Boolean(conv.is_converted);
+
       const settings = await this.getSettings();
       const siteFaqCfg = normalizeSiteFaqConfig(conv.faq_config_json, String(conv.site_name));
-      if (triggerType === 'auto_on_resolve' && (!settings.moduleEnabled || !siteFaqCfg.faqEnabled)) {
+      const isAutoTrigger =
+        triggerType === 'auto_on_resolve' ||
+        triggerType === 'auto_idle_sweep' ||
+        triggerType === 'auto_on_lead';
+      if (isAutoTrigger && (!settings.moduleEnabled || !siteFaqCfg.faqEnabled || !settings.autoTriggerOnResolve)) {
         return {
           conversationId,
-          skippedByModuleSwitch: true,
+          skippedByModuleSwitch: !settings.moduleEnabled || !siteFaqCfg.faqEnabled,
+          skippedByPolicy: !settings.autoTriggerOnResolve,
           results: [],
-          message: '平台或站点 FAQ 模块已关闭，已跳过自动沉淀',
+          message: !settings.autoTriggerOnResolve
+            ? '自动会话提炼开关已关闭，已跳过自动沉淀'
+            : '平台或站点 FAQ 模块已关闭，已跳过自动沉淀',
         };
       }
 
@@ -691,6 +748,7 @@ export class FaqService {
         siteName: conv.site_name,
         mode: 'conversation',
         conversationId,
+        buyerConverted,
         messages,
         policy: {
           duplicateSimilarityThreshold: settings.duplicateSimilarityThreshold,
@@ -717,6 +775,7 @@ export class FaqService {
           analyzedMessageCount: msgCount,
           inputText: inputSummary,
           settings,
+          buyerConverted,
         });
         results.push(applied);
       }
@@ -728,7 +787,7 @@ export class FaqService {
         results,
       };
     } finally {
-      await this.redis.releaseLock(lockKey);
+      await this.redis.releaseLockToken(lockKey, lockToken);
     }
   }
 

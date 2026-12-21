@@ -7,6 +7,8 @@ import {
   integer,
   numeric,
   timestamp,
+  unique,
+  index,
 } from 'drizzle-orm/pg-core';
 
 export const tenants = pgTable('tenants', {
@@ -77,6 +79,8 @@ export const conversations = pgTable('conversations', {
   highIntentHit: boolean('high_intent_hit').notNull().default(false),
   leadObjectionHit: boolean('lead_objection_hit').notNull().default(false),
   lastVisitorMessage: text('last_visitor_message').notNull().default(''),
+  evolutionAnalyzedAt: timestamp('evolution_analyzed_at', { withTimezone: true }),
+  evolutionAnalyzedTurn: integer('evolution_analyzed_turn').notNull().default(0),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
 });
@@ -279,3 +283,84 @@ export const faqGenerationJobs = pgTable('faq_generation_jobs', {
   errorMessage: text('error_message'),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
 });
+
+export const leadConversationInsights = pgTable(
+  'lead_conversation_insights',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    tenantId: uuid('tenant_id')
+      .notNull()
+      .references(() => tenants.id, { onDelete: 'cascade' }),
+    siteId: uuid('site_id')
+      .notNull()
+      .references(() => sites.id, { onDelete: 'cascade' }),
+    conversationId: uuid('conversation_id')
+      .notNull()
+      .references(() => conversations.id, { onDelete: 'cascade' }),
+    leadId: uuid('lead_id'),
+    attributionType: text('attribution_type').notNull().default('agent_persuaded'),
+    buyerCoreIntent: text('buyer_core_intent').notNull().default(''),
+    convertedAtTurn: integer('converted_at_turn').notNull().default(1),
+    winningUtterance: text('winning_utterance').notNull().default(''),
+    visitorTriggerQuote: text('visitor_trigger_quote').notNull().default(''),
+    effectiveHook: text('effective_hook').notNull().default(''),
+    objectionResolved: text('objection_resolved').notNull().default(''),
+    tacticTags: text('tactic_tags').array().notNull().default([]),
+    coachingTakeaway: text('coaching_takeaway').notNull().default(''),
+    extractedFaqCount: integer('extracted_faq_count').notNull().default(0),
+    confidence: numeric('confidence', { precision: 4, scale: 3 }).notNull().default('0.850'),
+    engineMode: text('engine_mode').notNull().default('hybrid-deterministic'),
+    usedInProposal: boolean('used_in_proposal').notNull().default(false),
+    analyzedTurnCount: integer('analyzed_turn_count').notNull().default(0),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    unique('uq_lead_conversation_insights_conv').on(t.tenantId, t.conversationId),
+    index('idx_lead_conv_insights_site_created').on(t.tenantId, t.siteId, t.attributionType, t.createdAt),
+  ],
+);
+
+export const promptOptimizationProposals = pgTable(
+  'prompt_optimization_proposals',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    tenantId: uuid('tenant_id')
+      .notNull()
+      .references(() => tenants.id, { onDelete: 'cascade' }),
+    siteId: uuid('site_id').references(() => sites.id, { onDelete: 'cascade' }),
+    promptId: uuid('prompt_id'),
+    targetScope: text('target_scope').notNull(),
+    targetField: text('target_field').notNull(),
+    patchMode: text('patch_mode').notNull().default('replace_section'),
+    title: text('title').notNull(),
+    diagnosisSummary: text('diagnosis_summary').notNull().default(''),
+    expectedImpact: text('expected_impact').notNull().default(''),
+    beforeValue: text('before_value').notNull().default(''),
+    suggestedValue: text('suggested_value').notNull(),
+    snippetOnly: text('snippet_only').notNull().default(''),
+    replayTestMessage: text('replay_test_message').notNull().default(''),
+    replayHistoryJson: jsonb('replay_history_json').notNull().default([]),
+    evidenceJson: jsonb('evidence_json').notNull().default({}),
+    sourceConversationIds: uuid('source_conversation_ids').array().notNull().default([]),
+    sourceInsightIds: uuid('source_insight_ids').array().notNull().default([]),
+    fingerprint: text('fingerprint').notNull().default(''),
+    confidence: numeric('confidence', { precision: 4, scale: 3 }).notNull().default('0.850'),
+    engineMode: text('engine_mode').notNull().default('hybrid-deterministic'),
+    status: text('status').notNull().default('pending'),
+    appliedValue: text('applied_value'),
+    appliedPromptRevisionId: uuid('applied_prompt_revision_id'),
+    prevSnapshotJson: jsonb('prev_snapshot_json'),
+    baselineMetricsJson: jsonb('baseline_metrics_json').notNull().default({}),
+    rejectReason: text('reject_reason'),
+    reviewedBy: text('reviewed_by'),
+    reviewedAt: timestamp('reviewed_at', { withTimezone: true }),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    index('idx_prompt_opt_proposals_tenant_status').on(t.tenantId, t.status, t.createdAt),
+    index('idx_prompt_opt_proposals_site_status').on(t.tenantId, t.siteId, t.status, t.createdAt),
+    index('idx_prompt_opt_proposals_fingerprint').on(t.tenantId, t.fingerprint, t.status),
+  ],
+);

@@ -361,6 +361,9 @@ export function LeadsPage() {
     queryClient.invalidateQueries({ queryKey: ['leads'] });
     queryClient.invalidateQueries({ queryKey: ['lead-detail'] });
     queryClient.invalidateQueries({ queryKey: ['overview-counts'] });
+    queryClient.invalidateQueries({ queryKey: ['dashboard-overview'] });
+    queryClient.invalidateQueries({ queryKey: ['evolution-summary'] });
+    queryClient.invalidateQueries({ queryKey: ['evolution-insights'] });
     queryClient.invalidateQueries({ queryKey: ['sites'] });
   };
 
@@ -549,6 +552,46 @@ export function LeadsPage() {
       showToast('线索已删除');
     },
     onError: (err: Error) => showToast(err.message),
+  });
+
+  const leadEvolutionMutation = useMutation({
+    mutationFn: ({
+      conversationId,
+      generateProposalImmediate,
+    }: {
+      conversationId: string;
+      siteId: string;
+      generateProposalImmediate: boolean;
+    }) =>
+      apiFetch<{
+        skippedByLock?: boolean;
+        faqMutatedCount: number;
+        generatedProposals: Array<{ id: string }>;
+      }>(`/api/v1/evolution/conversations/${conversationId}/extract`, {
+        method: 'POST',
+        body: JSON.stringify({ force: true, generateProposalImmediate }),
+      }),
+    onSuccess: (res, vars) => {
+      if (res.skippedByLock) {
+        showToast('当前会话正在后台提炼中，请稍候再试');
+        return;
+      }
+      void refetchDetail();
+      queryClient.invalidateQueries({ queryKey: ['overview-counts'] });
+      queryClient.invalidateQueries({ queryKey: ['faqs-list'] });
+      queryClient.invalidateQueries({ queryKey: ['faqs-pending-reviews'] });
+      queryClient.invalidateQueries({ queryKey: ['faqs-jobs'] });
+      queryClient.invalidateQueries({ queryKey: ['evolution-summary'] });
+      queryClient.invalidateQueries({ queryKey: ['evolution-proposals'] });
+      queryClient.invalidateQueries({ queryKey: ['evolution-insights'] });
+      if (vars.generateProposalImmediate) {
+        showToast(`已生成 ${res.generatedProposals.length} 条话术优化建议，正在前往审阅…`);
+        navigate(`/prompts?tab=insights&siteId=${encodeURIComponent(vars.siteId)}`);
+      } else {
+        showToast(`已复盘本通留资对话（同步沉淀 FAQ ${res.faqMutatedCount} 条）`);
+      }
+    },
+    onError: (err: Error) => showToast(`提炼失败：${err.message}`),
   });
 
   useEffect(() => {
@@ -1787,6 +1830,97 @@ export function LeadsPage() {
                   </div>
 
                   {/* Attribution Metadata Card */}
+                  {detailItem.conversationId && (
+                    <div
+                      className="lead-aside-card"
+                      style={{
+                        background: '#F4F8FF',
+                        borderColor: 'var(--color-brand-line)',
+                      }}
+                    >
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6 }}>
+                        <strong style={{ fontSize: 12.5, color: 'var(--color-brand)', display: 'flex', alignItems: 'center', gap: 5 }}>
+                          <Sparkles size={13} /> 留资对话制胜话术复盘
+                        </strong>
+                        {detailData?.leadInsight && (
+                          <span className="badge badge-blue">
+                            {detailData.leadInsight.attributionLabel}
+                          </span>
+                        )}
+                      </div>
+
+                      {detailData?.leadInsight ? (
+                        <div style={{ display: 'flex', flexDirection: 'column', gap: 6, fontSize: 12 }}>
+                          <div style={{ display: 'flex', gap: 5, flexWrap: 'wrap' }}>
+                            <span className="badge badge-purple num">
+                              第 {detailData.leadInsight.convertedAtTurn} 轮转化
+                            </span>
+                            {detailData.leadInsight.tacticTags.map((t) => (
+                              <span key={t} className="badge badge-gray">
+                                {t}
+                              </span>
+                            ))}
+                          </div>
+                          <div style={{ color: 'var(--color-ink)', lineHeight: 1.55 }}>
+                            {detailData.leadInsight.coachingTakeaway}
+                          </div>
+                          {detailData.leadInsight.winningUtterance && (
+                            <div
+                              style={{
+                                padding: '6px 8px',
+                                borderRadius: 7,
+                                background: '#FFFFFF',
+                                border: '1px solid var(--color-line)',
+                                fontSize: 11.5,
+                                color: 'var(--color-sub)',
+                              }}
+                            >
+                              促单话术：「{detailData.leadInsight.winningUtterance.slice(0, 96)}
+                              {detailData.leadInsight.winningUtterance.length > 96 ? '…' : ''}」
+                            </div>
+                          )}
+                        </div>
+                      ) : (
+                        <div style={{ fontSize: 12, color: 'var(--color-sub)', lineHeight: 1.5 }}>
+                          可分析本通留资聊天记录，自动沉淀高优 FAQ 并生成提示词或利益钩子迭代建议供管理员拍板。
+                        </div>
+                      )}
+
+                      <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', paddingTop: 2 }}>
+                        <button
+                          type="button"
+                          className="btn btn-sm"
+                          style={{ height: 26, fontSize: 11.5 }}
+                          disabled={leadEvolutionMutation.isPending}
+                          onClick={() =>
+                            leadEvolutionMutation.mutate({
+                              conversationId: detailItem.conversationId!,
+                              siteId: detailItem.siteId,
+                              generateProposalImmediate: false,
+                            })
+                          }
+                        >
+                          {leadEvolutionMutation.isPending ? '分析中…' : '复盘本通话术'}
+                        </button>
+                        <button
+                          type="button"
+                          className="btn btn-primary btn-sm"
+                          style={{ height: 26, fontSize: 11.5 }}
+                          disabled={leadEvolutionMutation.isPending}
+                          onClick={() =>
+                            leadEvolutionMutation.mutate({
+                              conversationId: detailItem.conversationId!,
+                              siteId: detailItem.siteId,
+                              generateProposalImmediate: true,
+                            })
+                          }
+                        >
+                          生成话术建议去审批 →
+                        </button>
+                      </div>
+                    </div>
+                  )}
+
                   <div className="lead-aside-card">
                     <div style={{ fontSize: 12.5, fontWeight: 700, color: 'var(--color-ink)' }}>线索归属与时间信息</div>
                     <div className="lead-meta-list">

@@ -48,6 +48,8 @@ const DECISION_META: Record<string, { label: string; cls: string }> = {
 
 const TRIGGER_LABELS: Record<string, string> = {
   auto_on_resolve: '会话解决自动触发',
+  auto_idle_sweep: '静默完结自动巡检',
+  auto_on_lead: '留资买家优先沉淀',
   manual_conversation: '工作台一键提炼',
   batch_scan: '批量扫描历史对话',
   manual_question: '直接输入问题',
@@ -627,6 +629,11 @@ export function FaqsPage() {
                             已反哺知识库
                           </span>
                         )}
+                        {f.buyerSourced && (
+                          <span className="badge badge-blue" style={{ marginLeft: 6 }}>
+                            留资买家提问
+                          </span>
+                        )}
                       </div>
                     </td>
                     <td>
@@ -751,10 +758,13 @@ export function FaqsPage() {
             <section key={rev.id} className="panel">
               <div className="panel-head">
                 <div>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
                     <span className="badge badge-amber">
                       {rev.action === 'create' ? '待审新增 FAQ' : `待审增量完善 v${rev.version}`}
                     </span>
+                    {rev.buyerConverted && (
+                      <span className="badge badge-green">留资客户高优提问</span>
+                    )}
                     <strong>{rev.newQuestion}</strong>
                     <span className="badge badge-blue">{rev.siteName}</span>
                   </div>

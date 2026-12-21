@@ -261,7 +261,9 @@ export class DashboardController {
              (SELECT COUNT(*)::int FROM faq_documents WHERE tenant_id = $1 AND status = 'pending_review'${nullableSiteFilter}) +
              (SELECT COUNT(*)::int FROM faq_revisions r JOIN faq_documents f ON f.id = r.faq_id
               WHERE r.tenant_id = $1 AND r.status = 'pending_approval' AND r.action != 'create'${fAliasNullableFilter})
-           ) AS pending_faq_reviews`,
+           ) AS pending_faq_reviews,
+           (SELECT COUNT(*)::int FROM prompt_optimization_proposals WHERE tenant_id = $1 AND status = 'pending'${nullableSiteFilter}) AS pending_prompt_proposals,
+           (SELECT COUNT(*)::int FROM lead_conversation_insights WHERE tenant_id = $1${convSiteFilter}) AS lead_insights_cnt`,
         convParams,
       ),
       // 7. 对话主链路 AI 响应延迟（与 range 联动）
@@ -1241,6 +1243,8 @@ export class DashboardController {
         totalFaqs: Number(extraStats.rows[0]?.total_faqs ?? 0),
         publishedFaqs: Number(extraStats.rows[0]?.published_faqs ?? 0),
         pendingFaqReviews: Number(extraStats.rows[0]?.pending_faq_reviews ?? 0),
+        pendingPromptProposals: Number(extraStats.rows[0]?.pending_prompt_proposals ?? 0),
+        leadInsightsCount: Number(extraStats.rows[0]?.lead_insights_cnt ?? 0),
       },
       moduleFlags: {
         faqModuleEnabled: faqPlatform.moduleEnabled,

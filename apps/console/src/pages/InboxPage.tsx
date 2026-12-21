@@ -387,6 +387,43 @@ export function InboxPage() {
     onError: (err: Error) => showToast(`分析失败：${err.message}`),
   });
 
+  const evolutionExtractMutation = useMutation({
+    mutationFn: (generateProposalImmediate: boolean) =>
+      apiFetch<{
+        skippedByLock?: boolean;
+        faqMutatedCount: number;
+        insight: ConversationDetail['leadInsight'];
+        generatedProposals: Array<{ id: string }>;
+      }>(`/api/v1/evolution/conversations/${activeId}/extract`, {
+        method: 'POST',
+        body: JSON.stringify({ force: true, generateProposalImmediate }),
+      }),
+    onSuccess: (res, generateProposalImmediate) => {
+      if (res.skippedByLock) {
+        showToast('当前会话正在后台提炼中，请稍候再试');
+        return;
+      }
+      invalidateAll();
+      queryClient.invalidateQueries({ queryKey: ['faqs-list'] });
+      queryClient.invalidateQueries({ queryKey: ['faqs-pending-reviews'] });
+      queryClient.invalidateQueries({ queryKey: ['faqs-jobs'] });
+      queryClient.invalidateQueries({ queryKey: ['evolution-summary'] });
+      queryClient.invalidateQueries({ queryKey: ['evolution-proposals'] });
+      queryClient.invalidateQueries({ queryKey: ['evolution-insights'] });
+      if (generateProposalImmediate && activeConv?.siteId) {
+        showToast(
+          `已提炼留资洞察并生成 ${res.generatedProposals.length} 条待审话术建议，正在跳转审阅…`,
+        );
+        navigate(`/prompts?tab=insights&siteId=${encodeURIComponent(activeConv.siteId)}`);
+      } else {
+        showToast(
+          `提炼完成：${res.insight ? `归因「${res.insight.attributionLabel}」` : '已更新'} · FAQ 沉淀 ${res.faqMutatedCount} 条`,
+        );
+      }
+    },
+    onError: (err: Error) => showToast(`提炼失败：${err.message}`),
+  });
+
   const extractFaqMutation = useMutation({
     mutationFn: () =>
       apiFetch<{ results: FaqGenerateTopicOutput[] }>(
@@ -1082,6 +1119,63 @@ export function InboxPage() {
                     >
                       线索档案 →
                     </button>
+                  </div>
+
+                  {/* Converted Lead Winning Insight & Prompt Proposal Trigger */}
+                  <div
+                    style={{
+                      marginTop: 4,
+                      paddingTop: 8,
+                      borderTop: '1px dashed #86EFAC',
+                      display: 'flex',
+                      flexDirection: 'column',
+                      gap: 6,
+                    }}
+                  >
+                    {activeConv.leadInsight ? (
+                      <>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 5, flexWrap: 'wrap' }}>
+                          <span className="badge badge-blue">
+                            {activeConv.leadInsight.attributionLabel}
+                          </span>
+                          <span className="badge badge-gray num">
+                            第 {activeConv.leadInsight.convertedAtTurn} 轮转化
+                          </span>
+                          {activeConv.leadInsight.tacticTags.slice(0, 2).map((t) => (
+                            <span key={t} className="badge badge-gray">
+                              {t}
+                            </span>
+                          ))}
+                        </div>
+                        <div style={{ fontSize: 11.5, color: '#14532D', lineHeight: 1.5 }}>
+                          {activeConv.leadInsight.coachingTakeaway}
+                        </div>
+                      </>
+                    ) : (
+                      <div style={{ fontSize: 11.5, color: '#15803D' }}>
+                        可基于本通留资对话提炼买家 FAQ 与促单话术基因，供提示词迭代参考。
+                      </div>
+                    )}
+                    <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                      <button
+                        type="button"
+                        className="btn btn-sm"
+                        style={{ height: 25, fontSize: 11 }}
+                        disabled={evolutionExtractMutation.isPending}
+                        onClick={() => evolutionExtractMutation.mutate(false)}
+                      >
+                        {evolutionExtractMutation.isPending ? '提炼中…' : '提炼洞察与FAQ'}
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn-primary btn-sm"
+                        style={{ height: 25, fontSize: 11 }}
+                        disabled={evolutionExtractMutation.isPending}
+                        onClick={() => evolutionExtractMutation.mutate(true)}
+                      >
+                        生成话术建议去审批 →
+                      </button>
+                    </div>
                   </div>
                 </div>
               )}

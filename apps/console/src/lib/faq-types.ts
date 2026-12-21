@@ -46,6 +46,7 @@ export interface FaqItem {
   version: number;
   confidence: number;
   sourceConversationCount: number;
+  buyerSourced?: boolean;
   sourceKbCount: number;
   knowledgeSourceId: string | null;
   storageMdUrl: string | null;
@@ -117,6 +118,7 @@ export interface PendingRevisionItem {
   prevAnswerMd: string | null;
   newQuestion: string;
   newAnswerMd: string;
+  buyerConverted?: boolean;
   createdBy: string;
   createdAt: string;
 }

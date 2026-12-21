@@ -168,7 +168,15 @@ export function Layout({ children, toolbarActions, fullHeight }: LayoutProps) {
       matchPaths: ['/ai-providers', '/prompts', '/ai'],
       tabs: [
         { path: '/ai-providers', label: '模型配置', badge: counts ? counts.aiProviders ?? 0 : undefined },
-        { path: '/prompts', label: '提示词管理', badge: counts?.totalPrompts },
+        {
+          path: '/prompts',
+          label: '提示词管理',
+          badge:
+            (counts?.pendingPromptProposals ?? 0) > 0
+              ? counts!.pendingPromptProposals
+              : counts?.totalPrompts,
+          badgeWarn: (counts?.pendingPromptProposals ?? 0) > 0,
+        },
         { path: '/ai', label: '流程护栏', badge: counts?.activeProcedures },
       ],
     },

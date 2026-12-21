@@ -114,7 +114,7 @@ export async function ensureFaqSchema(pool: Pool): Promise<void> {
     CREATE TABLE IF NOT EXISTS faq_generation_jobs (
       id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
       tenant_id UUID NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
-      trigger_type TEXT NOT NULL CHECK (trigger_type IN ('auto_on_resolve', 'manual_conversation', 'batch_scan', 'manual_question', 'keyword_gap')),
+      trigger_type TEXT NOT NULL CHECK (trigger_type IN ('auto_on_resolve', 'auto_idle_sweep', 'auto_on_lead', 'manual_conversation', 'batch_scan', 'manual_question', 'keyword_gap')),
       conversation_id UUID REFERENCES conversations(id) ON DELETE SET NULL,
       site_id UUID REFERENCES sites(id) ON DELETE SET NULL,
       analyzed_message_count INTEGER NOT NULL DEFAULT 0,
