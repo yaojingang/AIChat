@@ -207,17 +207,17 @@ export class FaqService {
     if (kbSourceId) {
       await this.db.pool.query(
         `UPDATE knowledge_sources
-         SET title = $1, source_url = $2, site_ids = $3, audience = $4, sync_status = 'synced', chunk_count = $5, updated_at = NOW()
-         WHERE id = $6`,
-        [title, publicUrl, siteIds, faq.audience, chunks.length, kbSourceId],
+         SET title = $1, source_url = $2, raw_content = $3, site_ids = $4, audience = $5, sync_status = 'synced', chunk_count = $6, updated_at = NOW()
+         WHERE id = $7`,
+        [title, publicUrl, combinedContent, siteIds, faq.audience, chunks.length, kbSourceId],
       );
       await this.db.pool.query(`DELETE FROM knowledge_chunks WHERE source_id = $1`, [kbSourceId]);
     } else {
       const ins = await this.db.pool.query(
-        `INSERT INTO knowledge_sources (tenant_id, type, title, source_url, site_ids, audience, sync_status, chunk_count)
-         VALUES ($1, 'faq', $2, $3, $4, $5, 'synced', $6)
+        `INSERT INTO knowledge_sources (tenant_id, type, title, source_url, raw_content, chunk_mode, site_ids, audience, sync_status, chunk_count)
+         VALUES ($1, 'faq', $2, $3, $4, 'program', $5, $6, 'synced', $7)
          RETURNING id`,
-        [DEFAULT_TENANT_ID, title, publicUrl, siteIds, faq.audience, chunks.length],
+        [DEFAULT_TENANT_ID, title, publicUrl, combinedContent, siteIds, faq.audience, chunks.length],
       );
       kbSourceId = ins.rows[0].id as string;
       await this.db.pool.query(
