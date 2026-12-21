@@ -1,6 +1,8 @@
 import base64
 import io
+import math
 import re
+import time
 from typing import Any
 
 import psycopg
@@ -15,43 +17,166 @@ def parse_document_bytes(filename: str, content_b64: str) -> str:
     ext = filename.lower().rsplit(".", 1)[-1] if "." in filename else "txt"
     if ext == "pdf":
         reader = PdfReader(io.BytesIO(raw))
-        pages = [page.extract_text() or "" for page in reader.pages]
+        if getattr(reader, "is_encrypted", False):
+            try:
+                reader.decrypt("")
+            except Exception as exc:
+                raise ValueError("PDF 文件受密码保护，无法直接提取文本") from exc
+        pages = [(page.extract_text() or "").replace("\x00", "") for page in reader.pages]
         return "\n\n".join(p.strip() for p in pages if p.strip())
     if ext == "docx":
         doc = DocxDocument(io.BytesIO(raw))
-        paras = [p.text.strip() for p in doc.paragraphs if p.text and p.text.strip()]
+        paras = [
+            p.text.replace("\x00", "").strip()
+            for p in doc.paragraphs
+            if p.text and p.text.replace("\x00", "").strip()
+        ]
         return "\n\n".join(paras)
     # md, txt, json, csv, html fallback
     try:
-        return raw.decode("utf-8")
+        return raw.decode("utf-8").replace("\x00", "")
     except UnicodeDecodeError:
-        return raw.decode("gb18030", errors="ignore")
+        return raw.decode("gb18030", errors="ignore").replace("\x00", "")
 
 
-def split_semantic_chunks(text: str, max_len: int = 460, overlap: int = 60) -> list[dict[str, Any]]:
-    cleaned = text.replace("\r\n", "\n").strip()
+def _format_chunk_with_heading(heading: str, body: str) -> str:
+    trimmed = body.strip()
+    if not heading:
+        return trimmed
+    prefix = f"【{heading}】"
+    if trimmed.startswith(prefix):
+        return trimmed
+    return f"{prefix}\n{trimmed}"
+
+
+def _split_long_piece(text: str, max_len: int, overlap: int) -> list[str]:
+    cleaned = text.strip()
+    if not cleaned:
+        return []
+    if len(cleaned) <= max_len:
+        return [cleaned]
+
+    safe_overlap = max(0, min(overlap, max_len // 2))
+    pieces: list[str] = []
+    start = 0
+    n = len(cleaned)
+    while start < n:
+        end = min(n, start + max_len)
+        if end < n:
+            # Prefer snapping to sentence punctuation near the end of window
+            window_floor = start + max(int(max_len * 0.65), 60)
+            snap = -1
+            for idx in range(end - 1, window_floor - 1, -1):
+                if cleaned[idx] in "。！？；.!?\n":
+                    snap = idx + 1
+                    break
+            if snap > start:
+                end = snap
+        piece = cleaned[start:end].strip()
+        if piece:
+            pieces.append(piece)
+        if end >= n:
+            break
+        next_start = max(start + 1, end - safe_overlap)
+        start = next_start
+    return pieces
+
+
+def split_programmatic_chunks(
+    text: str,
+    strategy: str = "heading_paragraph",
+    max_len: int = 460,
+    overlap: int = 60,
+    delimiter: str = "\n\n",
+) -> list[dict[str, Any]]:
+    cleaned = text.replace("\x00", "").replace("\r\n", "\n").strip()
     if not cleaned:
         return []
 
+    max_len = max(120, min(4000, int(max_len or 460)))
+    overlap = max(0, min(max_len // 2, int(overlap if overlap is not None else 60)))
+
+    if strategy == "none":
+        return [
+            {
+                "chunkIndex": 1,
+                "sectionTitle": "",
+                "content": cleaned,
+                "charCount": len(cleaned),
+            }
+        ]
+
+    if strategy == "fixed_window":
+        raw_pieces = _split_long_piece(cleaned, max_len, overlap)
+        return [
+            {
+                "chunkIndex": i + 1,
+                "sectionTitle": "",
+                "content": p,
+                "charCount": len(p),
+            }
+            for i, p in enumerate(raw_pieces)
+        ]
+
+    if strategy == "delimiter":
+        unescaped_delim = (
+            (delimiter or "\n\n")
+            .replace("\\r\\n", "\n")
+            .replace("\\n", "\n")
+            .replace("\\t", "\t")
+        )
+        if not unescaped_delim:
+            unescaped_delim = "\n\n"
+        parts = [p.strip() for p in cleaned.split(unescaped_delim) if p.strip()]
+        chunks: list[dict[str, Any]] = []
+        idx = 1
+        for part in parts:
+            for sub in _split_long_piece(part, max_len, overlap):
+                chunks.append(
+                    {
+                        "chunkIndex": idx,
+                        "sectionTitle": "",
+                        "content": sub,
+                        "charCount": len(sub),
+                    }
+                )
+                idx += 1
+        return chunks or [
+            {"chunkIndex": 1, "sectionTitle": "", "content": cleaned[:max_len], "charCount": len(cleaned[:max_len])}
+        ]
+
+    # Default: heading_paragraph (Markdown heading + paragraph adaptive packing, ignoring # inside code fences)
     sections: list[tuple[str, str]] = []
     current_heading = ""
     current_lines: list[str] = []
+    in_fence = False
 
     for line in cleaned.split("\n"):
-        if re.match(r"^#{1,4}\s+.+", line.strip()):
+        stripped = line.strip()
+        if stripped.startswith("```") or stripped.startswith("~~~"):
+            in_fence = not in_fence
+            current_lines.append(line)
+            continue
+        if not in_fence and re.match(r"^#{1,4}\s+.+", stripped):
             if current_lines:
                 sections.append((current_heading, "\n".join(current_lines).strip()))
                 current_lines = []
-            current_heading = re.sub(r"^#{1,4}\s+", "", line.strip())
+            current_heading = re.sub(r"^#{1,4}\s+", "", stripped)
         else:
             current_lines.append(line)
     if current_lines:
         sections.append((current_heading, "\n".join(current_lines).strip()))
 
-    chunks: list[dict[str, Any]] = []
+    chunks = []
     idx = 1
     for heading, body in sections:
         if not body:
+            if heading:
+                content = f"【{heading}】"
+                chunks.append(
+                    {"chunkIndex": idx, "sectionTitle": heading, "content": content, "charCount": len(content)}
+                )
+                idx += 1
             continue
         paragraphs = [p.strip() for p in re.split(r"\n{2,}", body) if p.strip()]
         buf = ""
@@ -61,26 +186,310 @@ def split_semantic_chunks(text: str, max_len: int = 460, overlap: int = 60) -> l
                 buf = candidate
                 continue
             if buf:
-                content = f"【{heading}】\n{buf}" if heading else buf
-                chunks.append({"chunkIndex": idx, "sectionTitle": heading, "content": content})
+                content = _format_chunk_with_heading(heading, buf)
+                chunks.append(
+                    {"chunkIndex": idx, "sectionTitle": heading, "content": content, "charCount": len(content)}
+                )
                 idx += 1
                 buf = ""
             if len(para) <= max_len:
                 buf = para
             else:
-                step = max(120, max_len - overlap)
-                for start in range(0, len(para), step):
-                    piece = para[start : start + max_len].strip()
-                    if piece:
-                        content = f"【{heading}】\n{piece}" if heading else piece
-                        chunks.append({"chunkIndex": idx, "sectionTitle": heading, "content": content})
-                        idx += 1
+                for piece in _split_long_piece(para, max_len, overlap):
+                    content = _format_chunk_with_heading(heading, piece)
+                    chunks.append(
+                        {"chunkIndex": idx, "sectionTitle": heading, "content": content, "charCount": len(content)}
+                    )
+                    idx += 1
         if buf:
-            content = f"【{heading}】\n{buf}" if heading else buf
-            chunks.append({"chunkIndex": idx, "sectionTitle": heading, "content": content})
+            content = _format_chunk_with_heading(heading, buf)
+            chunks.append(
+                {"chunkIndex": idx, "sectionTitle": heading, "content": content, "charCount": len(content)}
+            )
             idx += 1
 
-    return chunks or [{"chunkIndex": 1, "sectionTitle": "", "content": cleaned[:max_len]}]
+    return chunks or [
+        {"chunkIndex": 1, "sectionTitle": "", "content": cleaned[:max_len], "charCount": len(cleaned[:max_len])}
+    ]
+
+
+def split_semantic_chunks(text: str, max_len: int = 460, overlap: int = 60) -> list[dict[str, Any]]:
+    return split_programmatic_chunks(
+        text=text,
+        strategy="heading_paragraph",
+        max_len=max_len,
+        overlap=overlap,
+    )
+
+
+def _cosine_similarity(a: list[float], b: list[float]) -> float:
+    if not a or not b or len(a) != len(b):
+        return 0.0
+    dot = sum(x * y for x, y in zip(a, b))
+    na = math.sqrt(sum(x * x for x in a))
+    nb = math.sqrt(sum(y * y for y in b))
+    if na <= 1e-12 or nb <= 1e-12:
+        return 0.0
+    return max(-1.0, min(1.0, dot / (na * nb)))
+
+
+def _split_into_atomic_units(body: str, max_unit_len: int) -> list[str]:
+    """Split section body into sentence/clause units while keeping fenced code blocks intact."""
+    blocks: list[str] = []
+    pos = 0
+    for m in re.finditer(r"```[\s\S]*?```", body):
+        before = body[pos : m.start()].strip()
+        if before:
+            blocks.append(before)
+        code_block = m.group(0).strip()
+        if code_block:
+            blocks.append(code_block)
+        pos = m.end()
+    tail = body[pos:].strip()
+    if tail:
+        blocks.append(tail)
+
+    raw_units: list[str] = []
+    for blk in blocks:
+        if blk.startswith("```"):
+            raw_units.extend(_split_long_piece(blk, max_unit_len, 40))
+            continue
+        paras = [p.strip() for p in re.split(r"\n{2,}", blk) if p.strip()]
+        for para in paras:
+            # Split paragraph by sentence endings or line breaks
+            sents = [
+                s.strip()
+                for s in re.split(r"(?<=[。！？；!?;])\s*|\n+", para)
+                if s and s.strip()
+            ]
+            for s in sents:
+                if len(s) > max_unit_len:
+                    raw_units.extend(_split_long_piece(s, max_unit_len, 40))
+                else:
+                    raw_units.append(s)
+
+    # Merge tiny fragments (< 20 chars, e.g. list headers or short labels) into adjacent sentence
+    merged: list[str] = []
+    carry = ""
+    for u in raw_units:
+        candidate = f"{carry}\n{u}".strip() if carry else u
+        if len(candidate) < 22:
+            carry = candidate
+        else:
+            merged.append(candidate)
+            carry = ""
+    if carry:
+        if merged and len(merged[-1]) + 1 + len(carry) <= max_unit_len:
+            merged[-1] = f"{merged[-1]}\n{carry}"
+        else:
+            merged.append(carry)
+    return merged
+
+
+async def split_model_semantic_chunks(
+    gateway: ProviderGateway,
+    tenant_id: str,
+    text: str,
+    site_id: str | None = None,
+    max_len: int = 520,
+    min_len: int = 80,
+    semantic_threshold: float = 0.72,
+) -> dict[str, Any]:
+    """Embedding-driven semantic boundary chunking: uses the configured Embedding Model
+    to detect semantic topic transitions between adjacent sentence windows."""
+    start_ts = time.perf_counter()
+    cleaned = text.replace("\x00", "").replace("\r\n", "\n").strip()
+    runtime = gateway.resolver.get_active_embedding_runtime(tenant_id, site_id)
+    if not runtime.get("configured"):
+        return {
+            "ok": False,
+            "configured": False,
+            "code": "EMBEDDING_NOT_CONFIGURED",
+            "error": "尚未配置向量化模型，请先完成向量化模型配置后再执行模型切片",
+            "chunks": [],
+        }
+
+    if not cleaned:
+        return {
+            "ok": True,
+            "configured": True,
+            "embeddingModel": f"{runtime.get('providerName')}:{runtime.get('model')}",
+            "chunks": [],
+            "latencyMs": 0,
+        }
+
+    max_len = max(160, min(4000, int(max_len or 520)))
+    min_len = max(40, min(max_len // 2, int(min_len or 80)))
+    semantic_threshold = max(0.35, min(0.95, float(semantic_threshold or 0.72)))
+
+    # Parse top-level Markdown headings as structural anchors (ignoring # inside fenced code blocks)
+    sections: list[tuple[str, list[str]]] = []
+    current_heading = ""
+    current_lines: list[str] = []
+    in_fence = False
+    for line in cleaned.split("\n"):
+        stripped = line.strip()
+        if stripped.startswith("```") or stripped.startswith("~~~"):
+            in_fence = not in_fence
+            current_lines.append(line)
+            continue
+        if not in_fence and re.match(r"^#{1,3}\s+.+", stripped):
+            if current_lines:
+                units = _split_into_atomic_units("\n".join(current_lines).strip(), max_len)
+                if units:
+                    sections.append((current_heading, units))
+                current_lines = []
+            current_heading = re.sub(r"^#{1,3}\s+", "", stripped)
+        else:
+            current_lines.append(line)
+    if current_lines:
+        units = _split_into_atomic_units("\n".join(current_lines).strip(), max_len)
+        if units:
+            sections.append((current_heading, units))
+
+    if not sections:
+        sections = [("", [cleaned[:max_len]])]
+
+    # Cap total atomic units for very large documents by coalescing short adjacent sentences
+    total_raw_units = sum(len(u_list) for _, u_list in sections)
+    if total_raw_units > 200:
+        target_unit_floor = min(max_len // 2, max(120, len(cleaned) // 180))
+        coalesced_sections: list[tuple[str, list[str]]] = []
+        for heading, units in sections:
+            packed: list[str] = []
+            buf = ""
+            for u in units:
+                cand = f"{buf}\n{u}".strip() if buf else u
+                if buf and len(cand) > max_len:
+                    packed.append(buf)
+                    buf = u
+                elif len(cand) < target_unit_floor:
+                    buf = cand
+                else:
+                    packed.append(cand)
+                    buf = ""
+            if buf:
+                if packed and len(packed[-1]) + 1 + len(buf) <= max_len:
+                    packed[-1] = f"{packed[-1]}\n{buf}"
+                else:
+                    packed.append(buf)
+            if packed:
+                coalesced_sections.append((heading, packed))
+        if coalesced_sections:
+            sections = coalesced_sections
+
+    # Embed each atomic sentence/unit cleanly (no cross-boundary bleeding!)
+    flat_units: list[str] = []
+    section_ranges: list[tuple[str, list[str], int, int]] = []
+    for heading, units in sections:
+        s_idx = len(flat_units)
+        for u in units:
+            flat_units.append(u[:480])
+        e_idx = len(flat_units)
+        section_ranges.append((heading, units, s_idx, e_idx))
+
+    # Batch embed atomic units (cap per call to 32)
+    all_vectors: list[list[float]] = []
+    embed_model_name: str | None = None
+    orig_dim = 0
+    for b_start in range(0, len(flat_units), 32):
+        sub_units = flat_units[b_start : b_start + 32]
+        res = await gateway.embed_texts(tenant_id, sub_units, site_id=site_id)
+        if not res or not res.get("vectors") or len(res["vectors"]) != len(sub_units):
+            return {
+                "ok": False,
+                "configured": True,
+                "code": "EMBEDDING_CALL_FAILED",
+                "error": "调用向量化模型失败，请检查向量化模型的 API Key、Base URL 与模型名称是否有效",
+                "chunks": [],
+            }
+        all_vectors.extend(res["vectors"])
+        embed_model_name = res.get("model")
+        orig_dim = int(res.get("origDim") or 0)
+
+    def _blend_vec(v_main: list[float], v_ctx: list[float] | None, ctx_weight: float = 0.25) -> list[float]:
+        if not v_ctx or len(v_main) != len(v_ctx):
+            return v_main
+        w_main = 1.0 - ctx_weight
+        return [a * w_main + b * ctx_weight for a, b in zip(v_main, v_ctx)]
+
+    # Compute boundary cosine similarity strictly separating left (<= i) vs right (>= i+1)
+    all_adj_sims: list[float] = []
+    section_sims_list: list[tuple[str, list[str], list[float]]] = []
+    for heading, units, s_idx, e_idx in section_ranges:
+        vecs = all_vectors[s_idx:e_idx]
+        sims: list[float] = []
+        for i in range(len(vecs) - 1):
+            left_vec = _blend_vec(vecs[i], vecs[i - 1] if i > 0 else None, 0.25)
+            right_vec = _blend_vec(vecs[i + 1], vecs[i + 2] if i + 2 < len(vecs) else None, 0.25)
+            sims.append(_cosine_similarity(left_vec, right_vec))
+        all_adj_sims.extend(sims)
+        section_sims_list.append((heading, units, sims))
+
+    effective_threshold = semantic_threshold
+    if len(all_adj_sims) >= 4:
+        sorted_sims = sorted(all_adj_sims)
+        # Map user threshold [0.45..0.90] to quantile [0.15..0.65] for cross-model calibration
+        q_ratio = max(0.12, min(0.68, (semantic_threshold - 0.40) / 0.55 * 0.56 + 0.12))
+        q_idx = min(len(sorted_sims) - 1, max(0, int(len(sorted_sims) * q_ratio)))
+        quantile_sim = sorted_sims[q_idx]
+        effective_threshold = round(semantic_threshold * 0.52 + quantile_sim * 0.48, 4)
+
+    chunks: list[dict[str, Any]] = []
+    chunk_idx = 1
+    for heading, units, sims in section_sims_list:
+        buf_units: list[str] = []
+        buf_sims: list[float] = []
+
+        def flush_buf() -> None:
+            nonlocal chunk_idx, buf_units, buf_sims
+            if not buf_units:
+                return
+            joined = "\n".join(buf_units).strip()
+            if joined:
+                content = _format_chunk_with_heading(heading, joined)
+                cohesion = round(sum(buf_sims) / len(buf_sims), 2) if buf_sims else 0.92
+                chunks.append(
+                    {
+                        "chunkIndex": chunk_idx,
+                        "sectionTitle": heading,
+                        "content": content,
+                        "charCount": len(content),
+                        "semanticScore": max(0.35, min(0.99, cohesion)),
+                    }
+                )
+                chunk_idx += 1
+            buf_units = []
+            buf_sims = []
+
+        for i, unit in enumerate(units):
+            current_text = "\n".join(buf_units)
+            candidate_len = (len(current_text) + 1 + len(unit)) if current_text else len(unit)
+            if buf_units and candidate_len > max_len:
+                flush_buf()
+
+            buf_units.append(unit)
+            current_len = len("\n".join(buf_units))
+
+            if i < len(sims):
+                next_sim = sims[i]
+                if current_len >= min_len and next_sim < effective_threshold:
+                    flush_buf()
+                else:
+                    buf_sims.append(next_sim)
+
+        flush_buf()
+
+    latency_ms = int((time.perf_counter() - start_ts) * 1000)
+    return {
+        "ok": True,
+        "configured": True,
+        "embeddingModel": embed_model_name,
+        "origDim": orig_dim,
+        "effectiveThreshold": effective_threshold,
+        "latencyMs": latency_ms,
+        "chunks": chunks,
+    }
 
 
 _CN_STOP_BIGRAMS = {

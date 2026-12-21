@@ -24,6 +24,8 @@ from .rag_and_docs import (  # noqa: E402
     find_duplicate_chunk,
     hybrid_search_chunks,
     parse_document_bytes,
+    split_model_semantic_chunks,
+    split_programmatic_chunks,
     split_semantic_chunks,
 )
 
@@ -82,11 +84,33 @@ class FetchModelsRequest(BaseModel):
     providerId: str
 
 
+class TestEmbeddingRequest(BaseModel):
+    tenantId: str
+    providerId: str | None = None
+    model: str | None = None
+    siteId: str | None = None
+
+
 class ParseDocumentRequest(BaseModel):
     filename: str
     contentBase64: str
+    strategy: str = "heading_paragraph"
     maxLen: int = 460
     overlap: int = 60
+    delimiter: str = "\n\n"
+
+
+class ChunkDocumentRequest(BaseModel):
+    tenantId: str
+    siteId: str | None = None
+    text: str
+    mode: str = "program"
+    strategy: str = "heading_paragraph"
+    maxLen: int = 460
+    minLen: int = 80
+    overlap: int = 60
+    delimiter: str = "\n\n"
+    semanticThreshold: float = 0.72
 
 
 class EmbedRequest(BaseModel):
@@ -225,6 +249,20 @@ async def fetch_models(
     return await gateway.fetch_models(req.tenantId, req.providerId)
 
 
+@app.post("/v1/runtime/test-embedding")
+async def test_embedding(
+    req: TestEmbeddingRequest,
+    x_internal_token: str | None = Header(default=None),
+):
+    _verify_internal_token(x_internal_token)
+    return await gateway.test_embedding(
+        tenant_id=req.tenantId,
+        provider_id=req.providerId,
+        model=req.model,
+        site_id=req.siteId,
+    )
+
+
 # ---- Documents & Embeddings & Hybrid RAG ----
 
 
@@ -234,9 +272,52 @@ def parse_document(
     x_internal_token: str | None = Header(default=None),
 ):
     _verify_internal_token(x_internal_token)
-    text = parse_document_bytes(req.filename, req.contentBase64)
-    chunks = split_semantic_chunks(text, max_len=req.maxLen, overlap=req.overlap)
+    try:
+        text = parse_document_bytes(req.filename, req.contentBase64)
+    except Exception as err:
+        raise HTTPException(
+            status_code=400,
+            detail=f"文档解析失败：{str(err)[:200]}",
+        ) from err
+    chunks = split_programmatic_chunks(
+        text,
+        strategy=req.strategy,
+        max_len=req.maxLen,
+        overlap=req.overlap,
+        delimiter=req.delimiter,
+    )
     return {"text": text, "chunks": chunks}
+
+
+@app.post("/v1/documents/chunk")
+async def chunk_document(
+    req: ChunkDocumentRequest,
+    x_internal_token: str | None = Header(default=None),
+):
+    _verify_internal_token(x_internal_token)
+    mode = req.mode if req.mode in ("none", "program", "model") else "program"
+    if mode == "none":
+        chunks = split_programmatic_chunks(req.text, strategy="none")
+        return {"ok": True, "configured": True, "mode": "none", "chunks": chunks}
+    if mode == "model":
+        res = await split_model_semantic_chunks(
+            gateway=gateway,
+            tenant_id=req.tenantId,
+            text=req.text,
+            site_id=req.siteId,
+            max_len=req.maxLen,
+            min_len=req.minLen,
+            semantic_threshold=req.semanticThreshold,
+        )
+        return {"mode": "model", **res}
+    chunks = split_programmatic_chunks(
+        req.text,
+        strategy=req.strategy,
+        max_len=req.maxLen,
+        overlap=req.overlap,
+        delimiter=req.delimiter,
+    )
+    return {"ok": True, "configured": True, "mode": "program", "chunks": chunks}
 
 
 @app.post("/v1/embeddings")

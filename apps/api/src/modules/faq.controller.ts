@@ -404,10 +404,10 @@ export class FaqController {
     const title = `FAQ · ${String(c.question).slice(0, 64)}`;
     const srcRes = await this.db.pool.query(
       `INSERT INTO knowledge_sources (
-         tenant_id, type, title, source_url, site_ids, audience, sync_status, chunk_count, last_indexed_at
-       ) VALUES ($1, 'faq', $2, $3, $4, $5, 'synced', 1, NOW())
+         tenant_id, type, title, source_url, raw_content, chunk_mode, site_ids, audience, sync_status, chunk_count, last_indexed_at
+       ) VALUES ($1, 'faq', $2, $3, $4, 'none', $5, $6, 'synced', 1, NOW())
        RETURNING id`,
-      [DEFAULT_TENANT_ID, title, `faq://candidate/${id}`, siteIds, c.audience],
+      [DEFAULT_TENANT_ID, title, `faq://candidate/${id}`, faqText, siteIds, c.audience],
     );
     const sourceId = String(srcRes.rows[0].id);
 

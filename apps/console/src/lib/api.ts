@@ -928,6 +928,31 @@ export interface ConnectorItem {
   description: string;
 }
 
+export type KnowledgeChunkMode = 'none' | 'program' | 'model';
+export type ProgramChunkStrategy = 'heading_paragraph' | 'delimiter' | 'fixed_window';
+
+export interface KnowledgeChunkConfig {
+  strategy: ProgramChunkStrategy;
+  maxLen: number;
+  minLen: number;
+  overlap: number;
+  delimiter: string;
+  semanticThreshold: number;
+}
+
+export interface KnowledgeChunkItem {
+  id?: string;
+  chunkIndex: number;
+  sectionTitle: string;
+  content: string;
+  charCount: number;
+  semanticScore?: number;
+  embedded?: boolean;
+  embeddingModel?: string | null;
+  embeddingDim?: number | null;
+  createdAt?: string;
+}
+
 export interface KnowledgeSourceItem {
   id: string;
   title: string;
@@ -938,12 +963,79 @@ export interface KnowledgeSourceItem {
   siteNames: string[];
   audience: 'public' | 'authenticated' | 'vip';
   syncStatus: string;
+  chunkMode?: KnowledgeChunkMode;
+  chunkConfig?: KnowledgeChunkConfig;
+  charCount?: number;
   chunkCount: number;
   embeddedChunks?: number;
   embeddingModel?: string | null;
   staleEmbedding?: boolean;
   lastIndexedAt?: string | null;
+  createdAt?: string;
   updatedAt: string;
+}
+
+export interface KnowledgeSourceDetail extends KnowledgeSourceItem {
+  rawContent: string;
+  chunkMode: KnowledgeChunkMode;
+  chunkConfig: KnowledgeChunkConfig;
+}
+
+export interface EmbeddingProviderOption {
+  id: string;
+  name: string;
+  providerType: 'openai_compatible' | 'gemini';
+  baseUrl: string;
+  apiKeyMasked: string;
+  hasApiKey: boolean;
+  enabled: boolean;
+  healthStatus: string;
+  lastLatencyMs: number | null;
+  models: Array<{ id: string; label: string; capabilities: string[] }>;
+  embeddingModels: string[];
+}
+
+export interface EmbeddingConfigResponse {
+  configured: boolean;
+  activeEmbeddingModel: string | null;
+  allowPrivateEndpoints?: boolean;
+  route: {
+    siteId: string | null;
+    enabled: boolean;
+    providerId: string | null;
+    providerName: string | null;
+    providerType: string | null;
+    baseUrl: string | null;
+    apiKeyMasked: string | null;
+    model: string | null;
+    healthStatus: string | null;
+  } | null;
+  providers: EmbeddingProviderOption[];
+}
+
+export interface EmbeddingSetupResponse {
+  ok: boolean;
+  configured: boolean;
+  verified: boolean;
+  probeError: string | null;
+  latencyMs: number | null;
+  origDim: number | null;
+  providerId: string;
+  providerName: string;
+  model: string;
+  activeEmbeddingModel: string;
+}
+
+export interface ChunkPreviewResponse {
+  ok: boolean;
+  configured: boolean;
+  code?: string;
+  error?: string;
+  chunkMode: KnowledgeChunkMode;
+  embeddingModel?: string | null;
+  origDim?: number;
+  latencyMs?: number;
+  chunks: KnowledgeChunkItem[];
 }
 
 export interface RagChunkHit {

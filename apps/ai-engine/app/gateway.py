@@ -244,16 +244,45 @@ class RuntimeResolver:
         p, model, _ = attempts[0]
         return {"configured": True, "providerName": p.name, "model": model}
 
+    def get_active_embedding_runtime(
+        self, tenant_id: str, site_id: str | None = None
+    ) -> dict[str, Any]:
+        route = self.resolve_route(tenant_id, "embedding", site_id)
+        if not route.enabled:
+            return {"configured": False, "providerId": None, "providerName": None, "model": None}
+        if self._is_provider_callable(route.primary_provider) and route.primary_model:
+            return {
+                "configured": True,
+                "providerId": route.primary_provider.id,  # type: ignore[union-attr]
+                "providerName": route.primary_provider.name,  # type: ignore[union-attr]
+                "model": route.primary_model,
+            }
+        if self._is_provider_callable(route.fallback_provider) and route.fallback_model:
+            return {
+                "configured": True,
+                "providerId": route.fallback_provider.id,  # type: ignore[union-attr]
+                "providerName": route.fallback_provider.name,  # type: ignore[union-attr]
+                "model": route.fallback_model,
+            }
+        return {"configured": False, "providerId": None, "providerName": None, "model": None}
+
     def resolve_route(
         self, tenant_id: str, scene: str, site_id: str | None = None
     ) -> SceneRouteConfig:
         providers, routes = self._load_tenant(tenant_id)
         chosen: dict[str, Any] | None = None
         if site_id:
-            chosen = next(
+            site_override = next(
                 (r for r in routes if r["scene"] == scene and r["site_id"] == site_id),
                 None,
             )
+            # Use site override if explicitly disabled OR actually bound to a provider+model;
+            # otherwise fall through to tenant global default route.
+            if site_override and (
+                not site_override["enabled"]
+                or (site_override["primary_provider_id"] and site_override["primary_model"])
+            ):
+                chosen = site_override
         if not chosen:
             chosen = next(
                 (r for r in routes if r["scene"] == scene and r["site_id"] is None),
@@ -776,6 +805,74 @@ class ProviderGateway:
                     )
                     continue
 
+    async def _call_embedding_raw(
+        self,
+        provider: ProviderConfig,
+        model: str,
+        texts: list[str],
+        timeout_ms: int = 20000,
+    ) -> tuple[list[list[float]], int, int]:
+        timeout_s = max(5.0, min(60.0, timeout_ms / 1000.0))
+        headers = dict(provider.extra_headers)
+        vectors: list[list[float]] = []
+        prompt_tokens = 0
+        orig_dim = 0
+
+        if provider.provider_type == "anthropic":
+            raise ValueError("Anthropic 原生协议暂不提供 Embeddings 向量接口，请选用 OpenAI 兼容或 Gemini 向量化模型")
+
+        if provider.provider_type == "gemini":
+            headers["content-type"] = "application/json"
+            async with httpx.AsyncClient(timeout=timeout_s) as client:
+                for t in texts:
+                    url = f"{provider.base_url}/models/{model}:embedContent?key={provider.api_key}"
+                    resp = await client.post(
+                        url,
+                        headers=headers,
+                        json={
+                            "model": f"models/{model}",
+                            "content": {"parts": [{"text": t}]},
+                            "outputDimensionality": 1536,
+                        },
+                    )
+                    resp.raise_for_status()
+                    raw_vec = resp.json().get("embedding", {}).get("values", [])
+                    norm_vec, orig_dim = normalize_embedding_1536([float(x) for x in raw_vec])
+                    vectors.append(norm_vec)
+        else:
+            if provider.api_key:
+                headers["Authorization"] = f"Bearer {provider.api_key}"
+            headers["Content-Type"] = "application/json"
+            # Batch in chunks of <= 10 for DashScope / OpenAI / Ollama / SiliconFlow compatibility
+            async with httpx.AsyncClient(timeout=timeout_s) as client:
+                for b_start in range(0, len(texts), 10):
+                    sub_texts = texts[b_start : b_start + 10]
+                    payload: dict[str, Any] = {"model": model, "input": sub_texts}
+                    if any(
+                        k in model.lower()
+                        for k in ("text-embedding-3", "text-embedding-v3", "text-embedding-v4", "embedding-3")
+                    ):
+                        payload["dimensions"] = 1536
+                    resp = await client.post(
+                        f"{provider.base_url}/embeddings", headers=headers, json=payload
+                    )
+                    if resp.status_code == 400 and "dimensions" in payload:
+                        payload.pop("dimensions", None)
+                        resp = await client.post(
+                            f"{provider.base_url}/embeddings", headers=headers, json=payload
+                        )
+                    resp.raise_for_status()
+                    data = resp.json()
+                    items = sorted(data.get("data", []), key=lambda x: x.get("index", 0))
+                    for item in items:
+                        norm_vec, orig_dim = normalize_embedding_1536(
+                            [float(x) for x in item.get("embedding", [])]
+                        )
+                        vectors.append(norm_vec)
+                    prompt_tokens += int(data.get("usage", {}).get("prompt_tokens", 0))
+
+        return vectors, orig_dim, prompt_tokens
+
     async def embed_texts(
         self,
         tenant_id: str,
@@ -789,10 +886,10 @@ class ProviderGateway:
             return None
 
         attempts: list[tuple[ProviderConfig, str, bool]] = []
-        if route.primary_provider and route.primary_model:
-            attempts.append((route.primary_provider, route.primary_model, False))
-        if route.fallback_provider and route.fallback_model:
-            attempts.append((route.fallback_provider, route.fallback_model, True))
+        if self.resolver._is_provider_callable(route.primary_provider) and route.primary_model:
+            attempts.append((route.primary_provider, route.primary_model, False))  # type: ignore[arg-type]
+        if self.resolver._is_provider_callable(route.fallback_provider) and route.fallback_model:
+            attempts.append((route.fallback_provider, route.fallback_model, True))  # type: ignore[arg-type]
 
         if not attempts:
             return None
@@ -800,59 +897,12 @@ class ProviderGateway:
         for provider, model, is_fallback in attempts:
             start = time.perf_counter()
             try:
-                timeout_s = max(5.0, min(60.0, route.timeout_ms / 1000.0))
-                headers = dict(provider.extra_headers)
-                vectors: list[list[float]] = []
-                prompt_tokens = 0
-                orig_dim = 0
-
-                if provider.provider_type == "gemini":
-                    headers["content-type"] = "application/json"
-                    async with httpx.AsyncClient(timeout=timeout_s) as client:
-                        for t in texts:
-                            url = f"{provider.base_url}/models/{model}:embedContent?key={provider.api_key}"
-                            resp = await client.post(
-                                url,
-                                headers=headers,
-                                json={
-                                    "model": f"models/{model}",
-                                    "content": {"parts": [{"text": t}]},
-                                    "outputDimensionality": 1536,
-                                },
-                            )
-                            resp.raise_for_status()
-                            raw_vec = resp.json().get("embedding", {}).get("values", [])
-                            norm_vec, orig_dim = normalize_embedding_1536([float(x) for x in raw_vec])
-                            vectors.append(norm_vec)
-                else:
-                    if provider.api_key:
-                        headers["Authorization"] = f"Bearer {provider.api_key}"
-                    headers["Content-Type"] = "application/json"
-                    # Batch in chunks of <= 10 for DashScope / OpenAI / Ollama compatibility
-                    async with httpx.AsyncClient(timeout=timeout_s) as client:
-                        for b_start in range(0, len(texts), 10):
-                            sub_texts = texts[b_start : b_start + 10]
-                            payload: dict[str, Any] = {"model": model, "input": sub_texts}
-                            if any(k in model.lower() for k in ("text-embedding-3", "text-embedding-v3", "text-embedding-v4", "embedding-3")):
-                                payload["dimensions"] = 1536
-                            resp = await client.post(
-                                f"{provider.base_url}/embeddings", headers=headers, json=payload
-                            )
-                            if resp.status_code == 400 and "dimensions" in payload:
-                                payload.pop("dimensions", None)
-                                resp = await client.post(
-                                    f"{provider.base_url}/embeddings", headers=headers, json=payload
-                                )
-                            resp.raise_for_status()
-                            data = resp.json()
-                            items = sorted(data.get("data", []), key=lambda x: x.get("index", 0))
-                            for item in items:
-                                norm_vec, orig_dim = normalize_embedding_1536(
-                                    [float(x) for x in item.get("embedding", [])]
-                                )
-                                vectors.append(norm_vec)
-                            prompt_tokens += int(data.get("usage", {}).get("prompt_tokens", 0))
-
+                vectors, orig_dim, prompt_tokens = await self._call_embedding_raw(
+                    provider=provider,
+                    model=model,
+                    texts=texts,
+                    timeout_ms=min(route.timeout_ms, provider.timeout_ms),
+                )
                 latency_ms = int((time.perf_counter() - start) * 1000)
                 self._log_usage(
                     tenant_id,
@@ -890,6 +940,70 @@ class ProviderGateway:
                 )
                 continue
         return None
+
+    async def test_embedding(
+        self,
+        tenant_id: str,
+        provider_id: str | None = None,
+        model: str | None = None,
+        site_id: str | None = None,
+    ) -> dict[str, Any]:
+        self.resolver.invalidate(tenant_id)
+        probe_texts = ["知识库语义切片与向量检索连通性验证"]
+        if provider_id and model:
+            provider = self.resolver.get_provider(tenant_id, provider_id)
+            if not provider:
+                return {"ok": False, "error": "未找到对应的 AI 供应商配置"}
+            start = time.perf_counter()
+            try:
+                vectors, orig_dim, _ = await self._call_embedding_raw(
+                    provider=provider,
+                    model=model,
+                    texts=probe_texts,
+                    timeout_ms=min(20000, provider.timeout_ms),
+                )
+                latency_ms = int((time.perf_counter() - start) * 1000)
+                if not vectors or len(vectors[0]) != 1536:
+                    return {
+                        "ok": False,
+                        "latencyMs": latency_ms,
+                        "error": "接口未返回有效的嵌入向量数据",
+                    }
+                return {
+                    "ok": True,
+                    "latencyMs": latency_ms,
+                    "providerId": provider.id,
+                    "providerName": provider.name,
+                    "model": model,
+                    "fullModel": f"{provider.name}:{model}",
+                    "origDim": orig_dim,
+                    "normalizedDim": len(vectors[0]),
+                }
+            except httpx.HTTPStatusError as http_err:
+                latency_ms = int((time.perf_counter() - start) * 1000)
+                body_preview = (http_err.response.text or "").strip()[:200]
+                return {
+                    "ok": False,
+                    "latencyMs": latency_ms,
+                    "error": f"HTTP {http_err.response.status_code}: {body_preview or str(http_err)[:180]}",
+                }
+            except Exception as err:
+                latency_ms = int((time.perf_counter() - start) * 1000)
+                return {
+                    "ok": False,
+                    "latencyMs": latency_ms,
+                    "error": f"{type(err).__name__}: {str(err)[:240]}",
+                }
+
+        runtime = self.resolver.get_active_embedding_runtime(tenant_id, site_id)
+        if not runtime.get("configured"):
+            return {"ok": False, "configured": False, "error": "尚未配置向量化模型"}
+        return await self.test_embedding(
+            tenant_id=tenant_id,
+            provider_id=runtime.get("providerId"),
+            model=runtime.get("model"),
+            site_id=site_id,
+        )
 
     async def rerank(
         self,
@@ -947,6 +1061,37 @@ class ProviderGateway:
         start = time.perf_counter()
         try:
             if test_model:
+                model_meta = next(
+                    (
+                        m
+                        for m in (provider.models or [])
+                        if isinstance(m, dict) and str(m.get("id", "")).strip() == test_model
+                    ),
+                    None,
+                )
+                caps = (
+                    model_meta.get("capabilities")
+                    if isinstance(model_meta, dict) and isinstance(model_meta.get("capabilities"), list)
+                    else []
+                )
+                is_embed_only = ("embedding" in caps and "chat" not in caps) or (
+                    not caps and ("embed" in test_model.lower() or "bge-" in test_model.lower())
+                )
+                if is_embed_only:
+                    vectors, orig_dim, pt = await self._call_embedding_raw(
+                        provider=provider,
+                        model=test_model,
+                        texts=["Embedding connectivity check"],
+                        timeout_ms=min(15000, provider.timeout_ms),
+                    )
+                    latency_ms = int((time.perf_counter() - start) * 1000)
+                    return {
+                        "ok": bool(vectors and len(vectors[0]) == 1536),
+                        "latencyMs": latency_ms,
+                        "sample": f"向量输出正常（原始 {orig_dim} 维 → 标准 1536 维）",
+                        "tokens": pt,
+                    }
+
                 text, pt, ct = await self._call_chat_raw(
                     provider=provider,
                     model=test_model,

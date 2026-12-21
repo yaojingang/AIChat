@@ -281,27 +281,161 @@ export class AiClientService {
     }
   }
 
-  async parseDocument(filename: string, contentBase64: string): Promise<{
+  async parseDocument(
+    filename: string,
+    contentBase64: string,
+    opts?: { strategy?: string; maxLen?: number; overlap?: number; delimiter?: string },
+  ): Promise<{
     text: string;
-    chunks: Array<{ chunkIndex: number; sectionTitle: string; content: string }>;
+    chunks: Array<{ chunkIndex: number; sectionTitle: string; content: string; charCount?: number }>;
   } | null> {
     try {
       const res = await fetch(`${this.baseUrl}/v1/documents/parse`, {
         method: 'POST',
         headers: this.headers(),
-        body: JSON.stringify({ filename, contentBase64 }),
+        body: JSON.stringify({
+          filename,
+          contentBase64,
+          strategy: opts?.strategy || 'heading_paragraph',
+          maxLen: opts?.maxLen ?? 460,
+          overlap: opts?.overlap ?? 60,
+          delimiter: opts?.delimiter ?? '\n\n',
+        }),
         signal: AbortSignal.timeout(30000),
       });
       if (res.ok) {
         return (await res.json()) as {
           text: string;
-          chunks: Array<{ chunkIndex: number; sectionTitle: string; content: string }>;
+          chunks: Array<{ chunkIndex: number; sectionTitle: string; content: string; charCount?: number }>;
         };
       }
     } catch {
       // fallback in controller
     }
     return null;
+  }
+
+  async chunkDocument(payload: {
+    tenantId: string;
+    siteId?: string | null;
+    text: string;
+    mode: 'none' | 'program' | 'model';
+    strategy?: string;
+    maxLen?: number;
+    minLen?: number;
+    overlap?: number;
+    delimiter?: string;
+    semanticThreshold?: number;
+  }): Promise<{
+    ok: boolean;
+    configured: boolean;
+    mode: string;
+    code?: string;
+    error?: string;
+    embeddingModel?: string | null;
+    origDim?: number;
+    latencyMs?: number;
+    chunks: Array<{
+      chunkIndex: number;
+      sectionTitle: string;
+      content: string;
+      charCount?: number;
+      semanticScore?: number;
+    }>;
+  } | null> {
+    try {
+      const res = await fetch(`${this.baseUrl}/v1/documents/chunk`, {
+        method: 'POST',
+        headers: this.headers(),
+        body: JSON.stringify({
+          tenantId: payload.tenantId,
+          siteId: payload.siteId || null,
+          text: payload.text,
+          mode: payload.mode,
+          strategy: payload.strategy || 'heading_paragraph',
+          maxLen: payload.maxLen ?? (payload.mode === 'model' ? 520 : 460),
+          minLen: payload.minLen ?? 80,
+          overlap: payload.overlap ?? 60,
+          delimiter: payload.delimiter ?? '\n\n',
+          semanticThreshold: payload.semanticThreshold ?? 0.72,
+        }),
+        signal: AbortSignal.timeout(45000),
+      });
+      if (res.ok) {
+        return (await res.json()) as {
+          ok: boolean;
+          configured: boolean;
+          mode: string;
+          code?: string;
+          error?: string;
+          embeddingModel?: string | null;
+          origDim?: number;
+          latencyMs?: number;
+          chunks: Array<{
+            chunkIndex: number;
+            sectionTitle: string;
+            content: string;
+            charCount?: number;
+            semanticScore?: number;
+          }>;
+        };
+      }
+    } catch {
+      // fallback in controller
+    }
+    return null;
+  }
+
+  async testEmbedding(payload: {
+    tenantId: string;
+    providerId?: string | null;
+    model?: string | null;
+    siteId?: string | null;
+  }): Promise<{
+    ok: boolean;
+    configured?: boolean;
+    latencyMs?: number;
+    providerId?: string;
+    providerName?: string;
+    model?: string;
+    fullModel?: string;
+    origDim?: number;
+    normalizedDim?: number;
+    error?: string;
+  }> {
+    try {
+      const res = await fetch(`${this.baseUrl}/v1/runtime/test-embedding`, {
+        method: 'POST',
+        headers: this.headers(),
+        body: JSON.stringify({
+          tenantId: payload.tenantId,
+          providerId: payload.providerId || null,
+          model: payload.model || null,
+          siteId: payload.siteId || null,
+        }),
+        signal: AbortSignal.timeout(25000),
+      });
+      if (res.ok) {
+        return (await res.json()) as {
+          ok: boolean;
+          configured?: boolean;
+          latencyMs?: number;
+          providerId?: string;
+          providerName?: string;
+          model?: string;
+          fullModel?: string;
+          origDim?: number;
+          normalizedDim?: number;
+          error?: string;
+        };
+      }
+      return { ok: false, error: `AI Engine HTTP ${res.status}` };
+    } catch (err) {
+      return {
+        ok: false,
+        error: err instanceof Error ? err.message : 'AI 引擎暂不可达，请确认 omnidesk-ai-engine 服务正常运行',
+      };
+    }
   }
 
   async embedTexts(
