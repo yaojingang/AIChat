@@ -427,8 +427,9 @@ export class SystemController {
       ? this.crypto.sha256Hex(fs.readFileSync(curLockPath))
       : null;
 
-    if (!fs.existsSync(path.join(this.repoRoot, 'node_modules')) || prevLockHash !== curLockHash) {
-      const npmInstall = spawnSync('npm', ['install', '--no-audit', '--no-fund'], {
+    const hasTsc = fs.existsSync(path.join(this.repoRoot, 'node_modules/.bin/tsc'));
+    if (!fs.existsSync(path.join(this.repoRoot, 'node_modules')) || !hasTsc || prevLockHash !== curLockHash) {
+      const npmInstall = spawnSync('npm', ['install', '--include=dev', '--no-audit', '--no-fund'], {
         cwd: this.repoRoot,
         encoding: 'utf8',
         timeout: 240000,

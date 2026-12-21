@@ -38,7 +38,7 @@
     "build": "npm run build:faq-engine && npm run build:faq-portal && npm run build --workspace=@omnidesk/api && npm run build --workspace=@omnidesk/cli && npm run build:widget && npm run build:console",
     "typecheck": "npm run build:faq-engine && npm run typecheck --workspace=@omnidesk/api && npm run typecheck --workspace=@omnidesk/cli && npm run typecheck --workspace=@omnidesk/console"
   },
-  "devDependencies": {
+  "dependencies": {
     "esbuild": "^0.25.0"
   }
 }
