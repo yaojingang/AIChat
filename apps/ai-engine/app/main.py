@@ -17,6 +17,12 @@ if ROOT_ENV.exists():
     load_dotenv(ROOT_ENV)
 
 from .crypto_utils import scrub_pii  # noqa: E402
+from .evolution_coach import (  # noqa: E402
+    LeadInsightAnalyzeRequest,
+    ProposePromptPatchesRequest,
+    analyze_lead_conversation_insight,
+    propose_prompt_optimizations,
+)
 from .faq_pipeline import FaqAnalyzeRequest, analyze_for_faq  # noqa: E402
 from .gateway import DATABASE_URL, ProviderGateway, RuntimeResolver  # noqa: E402
 from .lead_cleaner import LeadCleanRequest, clean_lead_structured  # noqa: E402
@@ -1835,6 +1841,24 @@ async def clean_lead(
 ):
     _verify_internal_token(x_internal_token)
     return await clean_lead_structured(req, gateway=gateway)
+
+
+@app.post("/v1/evolution/lead-insight")
+async def evolution_lead_insight(
+    req: LeadInsightAnalyzeRequest,
+    x_internal_token: str | None = Header(default=None),
+):
+    _verify_internal_token(x_internal_token)
+    return await analyze_lead_conversation_insight(req, gateway=gateway)
+
+
+@app.post("/v1/evolution/propose-patches")
+async def evolution_propose_patches(
+    req: ProposePromptPatchesRequest,
+    x_internal_token: str | None = Header(default=None),
+):
+    _verify_internal_token(x_internal_token)
+    return await propose_prompt_optimizations(req, gateway=gateway)
 
 
 class InternalReloadRequest(BaseModel):

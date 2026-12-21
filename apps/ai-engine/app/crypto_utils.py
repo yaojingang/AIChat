@@ -29,7 +29,9 @@ def decrypt_secret(ciphertext: str | None) -> str:
 # PII scrubbing patterns applied before feeding customer transcripts into FAQ mining or external logs
 _PII_PATTERNS: list[tuple[re.Pattern[str], str]] = [
     (re.compile(r"\b(?:sk|omd_dev|whsec|pk)_[A-Za-z0-9_\-]{6,}\b"), "[密钥已脱敏]"),
-    (re.compile(r"(?<!\d)1[3-9]\d[\-\s]?\d{4}[\-\s]?\d{4}(?!\d)"), "[手机号]"),
+    (re.compile(r"联系方式（[^）\n]{2,40}）"), "联系方式（[已脱敏]）"),
+    (re.compile(r"(?<!\d)(?:\+?86[\s\-.]?)?1[3-9]\d[\s\-.]?\d{4}[\s\-.]?\d{4}(?!\d)"), "[手机号]"),
+    (re.compile(r"一[三四五六七八九][零〇一二两三四五六七八九]{9}"), "[手机号]"),
     (re.compile(r"\b[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}\b"), "[邮箱]"),
     (re.compile(r"(?<!\d)[1-9]\d{5}(?:19|20)\d{2}(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])\d{3}[\dXx](?!\d)"), "[身份证号]"),
     (re.compile(r"\bORD-[A-Za-z0-9\-]{4,}\b", re.IGNORECASE), "[订单号]"),

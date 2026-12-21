@@ -227,6 +227,8 @@ export interface OverviewResponse {
     totalFaqs?: number;
     publishedFaqs?: number;
     pendingFaqReviews?: number;
+    pendingPromptProposals?: number;
+    leadInsightsCount?: number;
   };
   moduleFlags?: {
     faqModuleEnabled: boolean;
@@ -794,6 +796,7 @@ export interface LeadActivityItem {
 
 export interface LeadDetailResponse {
   item: LeadItem;
+  leadInsight?: LeadConversationInsight | null;
   customFieldDefs: LeadCustomField[];
   activities: LeadActivityItem[];
 }
@@ -882,6 +885,7 @@ export interface ConversationDetail extends ConversationSummary {
   } | null;
   visitorHistory?: VisitorHistoryItem[];
   qaEvaluation?: ConversationQaInfo | null;
+  leadInsight?: LeadConversationInsight | null;
   messages: ConversationMessage[];
 }
 
@@ -1381,6 +1385,131 @@ export interface SkillMetaResponse {
   bundleAvailable: boolean;
   cliBundleSha256: string | null;
   downloadPath: string;
+}
+
+export type LeadAttributionType =
+  | 'human_closer_win'
+  | 'agent_persuaded'
+  | 'spontaneous_high_intent';
+
+export interface LeadConversationInsight {
+  id: string;
+  siteId: string;
+  siteName: string;
+  conversationId: string;
+  leadId: string | null;
+  attributionType: LeadAttributionType;
+  attributionLabel: string;
+  buyerCoreIntent: string;
+  convertedAtTurn: number;
+  winningUtterance: string;
+  visitorTriggerQuote: string;
+  effectiveHook: string;
+  objectionResolved: string;
+  tacticTags: string[];
+  coachingTakeaway: string;
+  extractedFaqCount: number;
+  confidence: number;
+  engineMode: string;
+  usedInProposal: boolean;
+  analyzedTurnCount: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface ProposalConversionMetrics {
+  convertedCount?: number;
+  unconvertedCount?: number;
+  sampleCount?: number;
+  conversionRatePct?: number | null;
+  cardConversionPct?: number | null;
+  elapsedHours?: number;
+  deltaPct?: number | null;
+}
+
+export interface PromptOptimizationProposal {
+  id: string;
+  siteId: string | null;
+  siteName: string;
+  siteFullName: string;
+  promptId: string | null;
+  promptName: string | null;
+  promptVersion: number | null;
+  promptSharedAcrossSites: boolean;
+  targetScope: 'agent_prompt' | 'site_marketing';
+  targetField: string;
+  targetFieldLabel: string;
+  patchMode: 'append_snippet' | 'replace_section' | 'update_value' | string;
+  title: string;
+  diagnosisSummary: string;
+  expectedImpact: string;
+  beforeValue: string;
+  suggestedValue: string;
+  snippetOnly: string;
+  replayTestMessage: string;
+  replayHistory: Array<{ sender: string; content: string }>;
+  evidence: {
+    positiveCount: number;
+    negativeCount: number;
+    positiveSamples: Array<{
+      insightId: string;
+      conversationId: string;
+      leadId?: string | null;
+      attributionType: LeadAttributionType;
+      attributionLabel: string;
+      buyerCoreIntent: string;
+      convertedAtTurn: number;
+      winningUtterance: string;
+      effectiveHook: string;
+    }>;
+    negativeSamples: Array<{
+      conversationId: string;
+      unconvertedReason: string;
+      reasonLabel: string;
+      visitorTurns: number;
+      lastVisitorMessage: string;
+    }>;
+  };
+  sourceConversationIds: string[];
+  confidence: number;
+  engineMode: string;
+  status: 'pending' | 'applied' | 'rejected' | 'rolled_back';
+  appliedValue: string | null;
+  canRollback: boolean;
+  baselineMetrics: ProposalConversionMetrics;
+  postMetrics: ProposalConversionMetrics | null;
+  rejectReason: string | null;
+  reviewedBy: string | null;
+  reviewedAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface EvolutionSummaryResponse {
+  proposals: {
+    pending: number;
+    applied: number;
+    rejected: number;
+    rolledBack: number;
+  };
+  insights: {
+    total: number;
+    humanCloserWin: number;
+    agentPersuaded: number;
+    spontaneousHighIntent: number;
+    unusedTeachingCount: number;
+  };
+  queue: {
+    pendingConvertedConversations: number;
+    pendingSettledConversations: number;
+  };
+}
+
+export interface ProposalAbTestResponse {
+  testMessage: string;
+  siteName: string;
+  before: PromptTestResponse;
+  after: PromptTestResponse;
 }
 
 export * from './faq-types';

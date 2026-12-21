@@ -102,9 +102,11 @@ export class PromptsService {
   async resolveEffectivePromptForSite(
     siteId: string,
     explicitPromptId?: string | null,
+    queryable?: { query: (text: string, values?: unknown[]) => Promise<{ rows: Array<Record<string, unknown>> }> },
   ): Promise<{ profile: AgentPromptProfile | null; source: 'site_bound' | 'site_scoped' | 'tenant_default' | 'fallback' | 'none' }> {
+    const runner = queryable || this.db.pool;
     if (explicitPromptId) {
-      const boundRes = await this.db.pool.query(
+      const boundRes = await runner.query(
         `SELECT * FROM agent_prompts WHERE id = $1 AND tenant_id = $2 AND enabled = TRUE LIMIT 1`,
         [explicitPromptId, DEFAULT_TENANT_ID],
       );
@@ -113,7 +115,7 @@ export class PromptsService {
       }
     }
 
-    const scopedRes = await this.db.pool.query(
+    const scopedRes = await runner.query(
       `SELECT * FROM agent_prompts
        WHERE tenant_id = $1 AND enabled = TRUE AND $2::uuid = ANY(site_ids)
        ORDER BY is_default DESC, updated_at DESC
@@ -124,7 +126,7 @@ export class PromptsService {
       return { profile: this.toProfile(scopedRes.rows[0]), source: 'site_scoped' };
     }
 
-    const defaultRes = await this.db.pool.query(
+    const defaultRes = await runner.query(
       `SELECT * FROM agent_prompts
        WHERE tenant_id = $1 AND enabled = TRUE AND is_default = TRUE
        ORDER BY updated_at DESC
@@ -135,7 +137,7 @@ export class PromptsService {
       return { profile: this.toProfile(defaultRes.rows[0]), source: 'tenant_default' };
     }
 
-    const anyRes = await this.db.pool.query(
+    const anyRes = await runner.query(
       `SELECT * FROM agent_prompts
        WHERE tenant_id = $1 AND enabled = TRUE AND cardinality(site_ids) = 0
        ORDER BY created_at ASC

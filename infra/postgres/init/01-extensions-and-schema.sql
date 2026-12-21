@@ -59,6 +59,8 @@ CREATE TABLE IF NOT EXISTS conversations (
     sentiment TEXT,
     summary TEXT,
     resolved_by TEXT,
+    evolution_analyzed_at TIMESTAMPTZ,
+    evolution_analyzed_turn INTEGER NOT NULL DEFAULT 0,
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
@@ -248,7 +250,7 @@ CREATE INDEX IF NOT EXISTS idx_faq_revisions_tenant_status ON faq_revisions(tena
 CREATE TABLE IF NOT EXISTS faq_generation_jobs (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     tenant_id UUID NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
-    trigger_type TEXT NOT NULL CHECK (trigger_type IN ('auto_on_resolve', 'manual_conversation', 'batch_scan', 'manual_question', 'keyword_gap')),
+    trigger_type TEXT NOT NULL CHECK (trigger_type IN ('auto_on_resolve', 'auto_idle_sweep', 'auto_on_lead', 'manual_conversation', 'batch_scan', 'manual_question', 'keyword_gap')),
     conversation_id UUID REFERENCES conversations(id) ON DELETE SET NULL,
     site_id UUID REFERENCES sites(id) ON DELETE SET NULL,
     analyzed_message_count INTEGER NOT NULL DEFAULT 0,

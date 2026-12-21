@@ -27,6 +27,7 @@ class FaqAnalyzeRequest(BaseModel):
     siteName: str = "全部站点"
     mode: str = "conversation"  # conversation | question | keyword_gap
     conversationId: str | None = None
+    buyerConverted: bool = False
     messages: list[dict[str, str]] = Field(default_factory=list)
     questionText: str | None = None
     keywordText: str | None = None
@@ -734,6 +735,11 @@ async def analyze_for_faq(req: FaqAnalyzeRequest, gateway: Any = None) -> dict[s
         llm_out: dict[str, Any] | None = None
         llm_mode_label: str | None = None
         if gateway is not None or LLM_API_KEY:
+            buyer_hint = (
+                "\n补充背景：本通对话来自【已成功留资的高意向真实买家】，客户问到的价格结构、交付周期、部署方式、合规或服务保障属于核心决策问题，若当前 FAQ 未充分覆盖，请优先提炼（create 或 update）。"
+                if req.buyerConverted
+                else ""
+            )
             system_prompt = (
                 "你是企业 AI 客服系统的 FAQ 知识架构师。请根据【用户问题与对话】【业务核心关键词】【权威知识库切片】"
                 "以及【已有相似 FAQ 候选】，判断应该执行 create（新增FAQ）、update（完善已有FAQ）还是 skip（跳过）。\n"
@@ -742,11 +748,13 @@ async def analyze_for_faq(req: FaqAnalyzeRequest, gateway: Any = None) -> dict[s
                 "2. 如果候选 FAQ 中已有高度相关条目：仅当本次对话/问题提供了已有 FAQ 未覆盖的新追问、新边界条件、新步骤或人工坐席补充方案时才返回 update，否则返回 skip。\n"
                 "3. 仅返回合法 JSON 对象，包含字段：decision('create'|'update'|'skip'), decisionReason, targetFaqId(update/skip时填命中id否则null), "
                 "question, summary, answerMd, category, keywords(string[]), changeSummary(update时必填), confidence(0~1浮点数)。"
+                f"{buyer_hint}"
             )
             user_prompt = json.dumps(
                 {
                     "siteName": req.siteName,
                     "mode": req.mode,
+                    "buyerConverted": req.buyerConverted,
                     "topic": topic,
                     "matchedKeywords": matched_kws,
                     "groundingKnowledge": kb_chunks,
@@ -894,7 +902,9 @@ async def analyze_for_faq(req: FaqAnalyzeRequest, gateway: Any = None) -> dict[s
                 conf += 0.06
             if topic.get("agentReplies"):
                 conf += 0.05
-            conf = round(min(0.96, conf), 3)
+            if req.buyerConverted and (kb_chunks or topic.get("agentReplies")):
+                conf += 0.04
+            conf = round(min(0.97, conf), 3)
 
             sim_note = (
                 f"最相近 FAQ 相似度仅 {int(top_cand['similarity'] * 100)}%（低于查重阈值 {int(threshold * 100)}%）"

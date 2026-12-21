@@ -39,6 +39,8 @@ import { PromptsService } from './modules/prompts.service.js';
 import { ChatPageController } from './modules/chat-page.controller.js';
 import { ChatPageService } from './modules/chat-page.service.js';
 import { SiteAssetsController } from './modules/site-assets.controller.js';
+import { EvolutionController } from './modules/evolution.controller.js';
+import { EvolutionService } from './modules/evolution.service.js';
 
 @Module({
   controllers: [
@@ -66,6 +68,7 @@ import { SiteAssetsController } from './modules/site-assets.controller.js';
     PromptsController,
     ChatPageController,
     SiteAssetsController,
+    EvolutionController,
   ],
   providers: [
     DatabaseService,
@@ -81,6 +84,7 @@ import { SiteAssetsController } from './modules/site-assets.controller.js';
     DemoSiteService,
     LeadsService,
     PromptsService,
+    EvolutionService,
     ChatPageService,
     ChatPageController,
     ConversationsController,

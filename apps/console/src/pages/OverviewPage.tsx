@@ -830,6 +830,55 @@ function OverviewContent() {
             </div>
           </section>
 
+           {/* ================================================================
+           * 维度 06A: AI 自进化飞轮待办条（自动沉淀 FAQ 待审 + 留资制胜话术建议待审）
+           * ================================================================ */}
+          <section
+            className="panel"
+            style={{
+              padding: '12px 16px',
+              display: 'flex',
+              justifyContent: 'space-between',
+              alignItems: 'center',
+              gap: 12,
+              flexWrap: 'wrap',
+              background: '#F8FAFF',
+              borderColor: 'var(--color-brand-line)',
+            }}
+          >
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', fontSize: 12.5 }}>
+              <span className="badge badge-blue">AI 自进化闭环</span>
+              <strong style={{ color: 'var(--color-ink)' }}>
+                完结会话自动沉淀 FAQ · 留资会话提炼制胜话术供管理员拍板迭代
+              </strong>
+              <span style={{ color: 'var(--color-sub)' }}>
+                已提炼留资洞察 <strong className="num">{sc?.leadInsightsCount ?? 0}</strong> 通
+              </span>
+            </div>
+            <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+              <button
+                type="button"
+                className="btn btn-sm"
+                onClick={() => navigateWithSite('/faqs', selectedSiteId)}
+              >
+                待审 FAQ ({sc?.pendingFaqReviews ?? 0})
+              </button>
+              <button
+                type="button"
+                className="btn btn-primary btn-sm"
+                onClick={() =>
+                  navigate(
+                    `/prompts?tab=insights${
+                      selectedSiteId !== 'all' ? `&siteId=${encodeURIComponent(selectedSiteId)}` : ''
+                    }`,
+                  )
+                }
+              >
+                留资话术建议 ({sc?.pendingPromptProposals ?? 0}) <ArrowUpRight size={13} />
+              </button>
+            </div>
+          </section>
+
           {/* ================================================================
            * 维度 06B: 「聊完但未留资」流失诊断与 Agent 话术/流程调优工作台
            * ================================================================ */}

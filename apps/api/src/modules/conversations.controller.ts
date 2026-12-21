@@ -18,6 +18,7 @@ import { AuditService } from '../common/audit.service.js';
 import { RequireScopes } from '../common/auth.types.js';
 import type { AuthenticatedRequest } from '../common/auth.guard.js';
 import { FaqService } from './faq.service.js';
+import { EvolutionService } from './evolution.service.js';
 import {
   buildConvAnalyticsSql,
   buildLeadFilterSqlClause,
@@ -42,6 +43,7 @@ export class ConversationsController {
     private readonly realtime: RealtimeGateway,
     private readonly audit: AuditService,
     private readonly faqService: FaqService,
+    private readonly evolutionService: EvolutionService,
   ) {}
 
   async runConversationAnalysis(conversationId: string) {
@@ -291,7 +293,7 @@ export class ConversationsController {
     const r = convRes.rows[0];
     if (!r) throw new NotFoundException('Conversation not found');
 
-    const [msgRes, qaRes, leadRes, historyRes] = await Promise.all([
+    const [msgRes, qaRes, leadRes, historyRes, leadInsight] = await Promise.all([
       this.db.pool.query(
         `SELECT id, sender_type, content, citations_json, tool_calls_json, confidence, internal_note, lead_card_shown, created_at
          FROM messages WHERE conversation_id = $1 ORDER BY created_at ASC`,
@@ -316,6 +318,7 @@ export class ConversationsController {
          LIMIT 20`,
         [DEFAULT_TENANT_ID, r.visitor_id],
       ),
+      this.evolutionService.getInsightForConversation(id),
     ]);
 
     const theme = (r.site_theme_json || {}) as Record<string, unknown>;
@@ -426,6 +429,7 @@ export class ConversationsController {
               createdAt: qa.created_at,
             }
           : null,
+        leadInsight,
         messages: msgRes.rows.map((m) => ({
           id: m.id,
           senderType: m.sender_type,
@@ -597,20 +601,17 @@ export class ConversationsController {
       summary: `将会话 ${id.slice(0, 8)} 标记为已解决`,
     });
 
-    // Non-blocking real AI auto-analysis & FAQ evolution
+    // Non-blocking real AI auto-analysis, FAQ evolution & converted-lead insight extraction
     setImmediate(() => {
       this.runConversationAnalysis(id).catch((err) =>
         console.error('[omnidesk-qa] Auto analysis failed:', err),
       );
-      this.faqService
-        .getSettings()
-        .then((settings) => {
-          if (settings.moduleEnabled && settings.autoTriggerOnResolve) {
-            return this.faqService.analyzeConversation(id, 'auto_on_resolve', false);
-          }
-          return undefined;
+      this.evolutionService
+        .processConversationEvolution(id, {
+          triggerType: 'auto_on_resolve',
+          force: false,
         })
-        .catch((err) => console.error('[omnidesk-faq] Auto FAQ evolution failed:', err));
+        .catch((err) => console.error('[omnidesk-evolution] Auto resolve evolution failed:', err));
     });
 
     this.realtime.emitConversationUpdated(id, { event: 'resolved', status: 'resolved' });

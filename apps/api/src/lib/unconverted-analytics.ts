@@ -201,6 +201,39 @@ export function buildConvAnalyticsSql(cAlias = 'c') {
   };
 }
 
+/**
+ * 严格判定【当前这通会话本身】是否促成了有效留资（防止同一访客 2 小时内另一通未留资会话被误归因为促单成功）
+ */
+export function buildDirectConvConvertedSql(cAlias = 'c'): string {
+  const c = cAlias;
+  return `(
+    EXISTS (
+      SELECT 1 FROM leads l_dir
+      WHERE l_dir.tenant_id = ${c}.tenant_id
+        AND l_dir.status != 'invalid'
+        AND (
+          l_dir.conversation_id = ${c}.id
+          OR (
+            l_dir.conversation_id IS NULL
+            AND l_dir.visitor_id IS NOT NULL
+            AND l_dir.visitor_id = ${c}.visitor_id
+            AND l_dir.site_id = ${c}.site_id
+            AND l_dir.created_at >= ${c}.created_at - INTERVAL '2 hours'
+            AND l_dir.created_at <= ${c}.updated_at + INTERVAL '2 hours'
+          )
+        )
+    )
+    OR (
+      ${c}.lead_captured = TRUE
+      AND NOT EXISTS (
+        SELECT 1 FROM leads l_any
+        WHERE l_any.tenant_id = ${c}.tenant_id
+          AND l_any.conversation_id = ${c}.id
+      )
+    )
+  )`;
+}
+
 export function buildLeadFilterSqlClause(
   filter: string | undefined,
   cAlias = 'c',

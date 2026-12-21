@@ -23,6 +23,8 @@ import { AuditService } from '../common/audit.service.js';
 import { Public, RequireScopes } from '../common/auth.types.js';
 import type { AuthenticatedRequest } from '../common/auth.guard.js';
 import { formatLeadRow, LeadsService, normalizeChinaPhone } from './leads.service.js';
+import { EvolutionService } from './evolution.service.js';
+import { buildDirectConvConvertedSql } from '../lib/unconverted-analytics.js';
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -116,6 +118,7 @@ export class LeadsController {
     private readonly redis: RedisService,
     private readonly audit: AuditService,
     private readonly leadsService: LeadsService,
+    private readonly evolutionService: EvolutionService,
   ) {}
 
   @RequireScopes('read')
@@ -366,7 +369,7 @@ export class LeadsController {
     const item = await this.leadsService.getLeadWithSiteRow(id);
     if (!item) throw new NotFoundException('Lead not found');
 
-    const [actRes, siteInfo] = await Promise.all([
+    const [actRes, siteInfo, leadInsight] = await Promise.all([
       this.db.pool.query(
         `SELECT id, activity_type, actor_label, summary, detail_json, created_at
          FROM lead_activities
@@ -376,10 +379,14 @@ export class LeadsController {
         [id, DEFAULT_TENANT_ID],
       ),
       this.leadsService.getSiteCustomFieldDefs(item.siteId),
+      item.conversationId
+        ? this.evolutionService.getInsightForConversation(item.conversationId)
+        : Promise.resolve(null),
     ]);
 
     return {
       item,
+      leadInsight,
       customFieldDefs: siteInfo.customFieldDefs,
       activities: actRes.rows.map((a) => ({
         id: String(a.id),
@@ -682,6 +689,19 @@ export class LeadsController {
              )`,
           [DEFAULT_TENANT_ID, cur.conversation_id || null, cur.visitor_id || null, cur.site_id],
         );
+        await this.db.pool.query(
+          `DELETE FROM lead_conversation_insights i
+           USING conversations c
+           WHERE i.conversation_id = c.id
+             AND i.tenant_id = $1
+             AND (
+               i.lead_id = $2::uuid
+               OR ($3::uuid IS NOT NULL AND c.id = $3)
+               OR ($4::uuid IS NOT NULL AND c.visitor_id = $4 AND c.site_id = $5)
+             )
+             AND NOT (${buildDirectConvConvertedSql('c')})`,
+          [DEFAULT_TENANT_ID, id, cur.conversation_id || null, cur.visitor_id || null, cur.site_id],
+        );
       }
       await this.leadsService.logActivity({
         leadId: id,
@@ -752,6 +772,18 @@ export class LeadsController {
              ($2::uuid IS NOT NULL AND c.id = $2)
              OR ($3::uuid IS NOT NULL AND c.visitor_id = $3 AND c.site_id = $4)
            )`,
+        [DEFAULT_TENANT_ID, delRow.conversation_id || null, delRow.visitor_id || null, delRow.site_id],
+      );
+      await this.db.pool.query(
+        `DELETE FROM lead_conversation_insights i
+         USING conversations c
+         WHERE i.conversation_id = c.id
+           AND i.tenant_id = $1
+           AND (
+             ($2::uuid IS NOT NULL AND c.id = $2)
+             OR ($3::uuid IS NOT NULL AND c.visitor_id = $3 AND c.site_id = $4)
+           )
+           AND NOT (${buildDirectConvConvertedSql('c')})`,
         [DEFAULT_TENANT_ID, delRow.conversation_id || null, delRow.visitor_id || null, delRow.site_id],
       );
     }

@@ -182,6 +182,41 @@ export interface LeadCleanResult {
   cleanMode: string;
 }
 
+export type LeadAttributionType =
+  | 'human_closer_win'
+  | 'agent_persuaded'
+  | 'spontaneous_high_intent';
+
+export interface LeadInsightAnalyzeResult {
+  attributionType: LeadAttributionType;
+  buyerCoreIntent: string;
+  convertedAtTurn: number;
+  winningUtterance: string;
+  visitorTriggerQuote: string;
+  effectiveHook: string;
+  objectionResolved: string;
+  tacticTags: string[];
+  coachingTakeaway: string;
+  confidence: number;
+  engineMode: string;
+}
+
+export interface ProposedPromptPatchItem {
+  targetScope: 'agent_prompt' | 'site_marketing';
+  targetField: string;
+  patchMode: 'append_snippet' | 'replace_section' | 'update_value';
+  title: string;
+  diagnosisSummary: string;
+  expectedImpact: string;
+  beforeValue: string;
+  suggestedValue: string;
+  snippetOnly: string;
+  replayTestMessage: string;
+  fingerprint: string;
+  confidence: number;
+  engineMode: string;
+}
+
 @Injectable()
 export class AiClientService {
   private readonly baseUrl: string;
@@ -700,6 +735,7 @@ export class AiClientService {
     siteName: string;
     mode: 'conversation' | 'question' | 'keyword_gap';
     conversationId?: string;
+    buyerConverted?: boolean;
     messages?: Array<{ sender: string; content: string }>;
     questionText?: string;
     keywordText?: string;
@@ -739,6 +775,67 @@ export class AiClientService {
       }
     } catch {
       // fallback handled by LeadsService
+    }
+    return null;
+  }
+
+  async analyzeLeadInsight(payload: {
+    tenantId: string;
+    siteId?: string | null;
+    siteName: string;
+    conversationId: string;
+    messages: Array<{ sender: string; content: string; leadCardShown?: boolean }>;
+    leadMeta: {
+      captureChannel: string;
+      intentLevel: string;
+      leadScore: number;
+      intentSummary: string;
+      leadObjectionHit: boolean;
+      visitorTurnCount: number;
+      resolvedBy?: string | null;
+    };
+    currentValueHook?: string;
+  }): Promise<LeadInsightAnalyzeResult | null> {
+    try {
+      const res = await fetch(`${this.baseUrl}/v1/evolution/lead-insight`, {
+        method: 'POST',
+        headers: this.headers(),
+        body: JSON.stringify(payload),
+        signal: AbortSignal.timeout(30000),
+      });
+      if (res.ok) {
+        return (await res.json()) as LeadInsightAnalyzeResult;
+      }
+    } catch {
+      // fallback handled in EvolutionService
+    }
+    return null;
+  }
+
+  async proposePromptPatches(payload: {
+    tenantId: string;
+    siteId?: string | null;
+    siteName: string;
+    chatMode: string;
+    currentPrompt: Record<string, unknown>;
+    currentMarketing: Record<string, unknown>;
+    positiveInsights: Array<Record<string, unknown>>;
+    negativeSamples: Array<Record<string, unknown>>;
+    rejectedFingerprints: string[];
+    maxProposals?: number;
+  }): Promise<{ engineMode: string; items: ProposedPromptPatchItem[] } | null> {
+    try {
+      const res = await fetch(`${this.baseUrl}/v1/evolution/propose-patches`, {
+        method: 'POST',
+        headers: this.headers(),
+        body: JSON.stringify(payload),
+        signal: AbortSignal.timeout(45000),
+      });
+      if (res.ok) {
+        return (await res.json()) as { engineMode: string; items: ProposedPromptPatchItem[] };
+      }
+    } catch {
+      // fallback handled in EvolutionService
     }
     return null;
   }

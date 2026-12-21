@@ -26,6 +26,7 @@ import { extractClientIp, type AuthenticatedRequest } from '../common/auth.guard
 import { renderSafeMarkdownToHtml } from '../lib/faq-markdown.js';
 import { FaqService } from './faq.service.js';
 import { FaqPortalRenderService } from './faq-portal-render.service.js';
+import { buildDirectConvConvertedSql } from '../lib/unconverted-analytics.js';
 
 const createFaqSchema = z.object({
   siteId: z.string().uuid().nullable().optional(),
@@ -119,6 +120,30 @@ export class FaqDocsController {
       ),
     ]);
 
+    const uuidRe = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+    const referencedConvIds = Array.from(
+      new Set(
+        faqRes.rows.flatMap((r) =>
+          Array.isArray(r.source_conversation_ids)
+            ? (r.source_conversation_ids as string[]).filter((cid) => uuidRe.test(String(cid)))
+            : [],
+        ),
+      ),
+    );
+    const convertedConvsRes =
+      referencedConvIds.length > 0
+        ? await this.db.pool.query(
+            `SELECT c.id::text AS id
+             FROM conversations c
+             WHERE c.tenant_id = $1
+               AND c.id = ANY($2::uuid[])
+               AND (${buildDirectConvConvertedSql('c')})`,
+            [DEFAULT_TENANT_ID, referencedConvIds],
+          )
+        : { rows: [] as Array<{ id: string }> };
+
+    const convertedConvSet = new Set<string>(convertedConvsRes.rows.map((r) => String(r.id)));
+
     const pendingRevMap = new Map<string, number>(
       pendingRevRes.rows.map((r) => [String(r.faq_id), Number(r.cnt)]),
     );
@@ -156,6 +181,9 @@ export class FaqDocsController {
         sourceConversationCount: Array.isArray(r.source_conversation_ids)
           ? r.source_conversation_ids.length
           : 0,
+        buyerSourced: Array.isArray(r.source_conversation_ids)
+          ? (r.source_conversation_ids as string[]).some((cid) => convertedConvSet.has(String(cid)))
+          : false,
         sourceKbCount: Array.isArray(r.source_kb_ids) ? r.source_kb_ids.length : 0,
         knowledgeSourceId: r.knowledge_source_id || null,
         storageMdUrl: r.storage_md_url || null,
@@ -246,7 +274,7 @@ export class FaqDocsController {
          FROM faq_revisions r
          JOIN faq_documents f ON f.id = r.faq_id
          WHERE r.tenant_id = $1 AND r.status = 'pending_approval'${siteCond}
-         ORDER BY r.created_at DESC
+         ORDER BY COALESCE((r.diff_meta_json->>'buyerConverted')::boolean, FALSE) DESC, r.created_at DESC
          LIMIT 50`,
         params,
       ),
@@ -274,6 +302,7 @@ export class FaqDocsController {
           newQuestion: r.new_question,
           newAnswerMd: r.new_answer_md,
           diffMeta: r.diff_meta_json || {},
+          buyerConverted: Boolean((r.diff_meta_json as Record<string, unknown> | null)?.buyerConverted),
           createdBy: r.created_by,
           createdAt: r.created_at,
         };
