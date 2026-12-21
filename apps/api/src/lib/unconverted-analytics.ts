@@ -123,6 +123,7 @@ export function buildConvAnalyticsSql(cAlias = 'c') {
             AND l_val.visitor_id = ${c}.visitor_id
             AND l_val.site_id = ${c}.site_id
             AND l_val.created_at >= ${c}.created_at - INTERVAL '2 hours'
+            AND l_val.created_at <= ${c}.updated_at + INTERVAL '2 hours'
           )
         )
     )

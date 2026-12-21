@@ -69,7 +69,15 @@ first_card AS (
 last_v AS (
   SELECT DISTINCT ON (m.conversation_id)
     m.conversation_id,
-    LEFT(REGEXP_REPLACE(BTRIM(m.content), '\s+', ' ', 'g'), 240) AS last_msg
+    LEFT(
+      REGEXP_REPLACE(
+        REGEXP_REPLACE(BTRIM(m.content), '(1[3-9][0-9])[\s\-\.]?[0-9]{4}[\s\-\.]?([0-9]{4})', '\1****\2', 'g'),
+        '\s+',
+        ' ',
+        'g'
+      ),
+      240
+    ) AS last_msg
   FROM messages m
   WHERE m.sender_type = 'visitor' AND m.internal_note = FALSE
   ORDER BY m.conversation_id, m.created_at DESC, m.id DESC
@@ -99,6 +107,7 @@ SET
             AND l.visitor_id = c.visitor_id
             AND l.site_id = c.site_id
             AND l.created_at >= c.created_at - INTERVAL '2 hours'
+            AND l.created_at <= c.updated_at + INTERVAL '2 hours'
           )
         )
     )
@@ -107,3 +116,23 @@ FROM msg_agg ma
 LEFT JOIN first_card fc ON fc.conversation_id = ma.conversation_id
 LEFT JOIN last_v lv ON lv.conversation_id = ma.conversation_id
 WHERE c.id = ma.conversation_id;
+
+-- 兜底同步无消息记录但已关联有效线索的会话
+UPDATE conversations c
+SET lead_captured = TRUE
+WHERE c.lead_captured = FALSE
+  AND EXISTS (
+    SELECT 1 FROM leads l
+    WHERE l.tenant_id = c.tenant_id
+      AND l.status != 'invalid'
+      AND (
+        l.conversation_id = c.id
+        OR (
+          l.visitor_id IS NOT NULL
+          AND l.visitor_id = c.visitor_id
+          AND l.site_id = c.site_id
+          AND l.created_at >= c.created_at - INTERVAL '2 hours'
+          AND l.created_at <= c.updated_at + INTERVAL '2 hours'
+        )
+      )
+  );

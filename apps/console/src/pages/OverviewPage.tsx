@@ -399,7 +399,9 @@ function OverviewContent() {
     const qs = new URLSearchParams();
     qs.set('leadFilter', filterKey);
     qs.set('range', range);
-    if (selectedSiteId === 'all' && effectiveUnconvScope === 'marketing') {
+    if (selectedSiteId !== 'all') {
+      qs.set('siteId', selectedSiteId);
+    } else if (effectiveUnconvScope === 'marketing') {
       qs.set('modeScope', 'marketing');
     }
     if (convId) {
@@ -408,13 +410,18 @@ function OverviewContent() {
     return `/inbox?${qs.toString()}`;
   };
 
-  const handleOptimizationAction = (reason: UnconvertedRootCauseItem, sampleQuestion?: string) => {
+  const handleOptimizationAction = (reason: UnconvertedRootCauseItem) => {
     const qs = new URLSearchParams();
+    const matchedSample = uv?.recentSamples.find((s) => s.reasonKey === reason.key);
     if (selectedSiteId !== 'all') {
       qs.set('siteId', selectedSiteId);
+    } else if (matchedSample?.siteId) {
+      qs.set('testSiteId', matchedSample.siteId);
     }
-    if (sampleQuestion && sampleQuestion.trim()) {
-      qs.set('sampleMsg', sampleQuestion.trim().slice(0, 200));
+    const sampleQuestion = matchedSample?.lastVisitorMessage || '';
+    if (sampleQuestion.trim()) {
+      qs.set('sampleMsg', sampleQuestion.trim().slice(0, 220));
+      qs.set('turn', String(Math.max(1, matchedSample?.visitorTurnCount || 2)));
     }
     if (reason.actionTarget === 'prompts_objection') {
       qs.set('focus', 'objectionHandling');
@@ -425,10 +432,14 @@ function OverviewContent() {
     } else if (reason.actionTarget === 'prompts_timing') {
       qs.set('focus', 'leadTiming');
       navigate(`/prompts?${qs.toString()}`);
-    } else if ((sc?.knowledgeGaps ?? 0) > 0) {
-      navigate('/analytics');
     } else {
-      navigate('/ai');
+      const siteSuffix =
+        selectedSiteId !== 'all' ? `?siteId=${encodeURIComponent(selectedSiteId)}` : '';
+      if ((sc?.knowledgeGaps ?? 0) > 0) {
+        navigate(`/analytics${siteSuffix}`);
+      } else {
+        navigate(`/ai${siteSuffix}`);
+      }
     }
   };
 

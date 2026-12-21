@@ -112,14 +112,32 @@ function renderInboxMarkdown(raw: string): React.ReactNode {
   });
 }
 
+const VALID_LEAD_FILTERS = new Set<ConversationLeadFilter>([
+  'all',
+  'captured',
+  'unconverted',
+  'unconverted_objection',
+  'unconverted_gap_handoff',
+  'unconverted_card_ignored',
+  'unconverted_no_invite',
+  'shallow_bounce',
+  'active_chat',
+]);
+
+function parseLeadFilterParam(raw: string | null): ConversationLeadFilter {
+  return raw && VALID_LEAD_FILTERS.has(raw as ConversationLeadFilter)
+    ? (raw as ConversationLeadFilter)
+    : 'all';
+}
+
 export function InboxPage() {
   const navigate = useNavigate();
-  const [searchParams] = useSearchParams();
+  const [searchParams, setSearchParams] = useSearchParams();
   const queryClient = useQueryClient();
   const { selectedSiteId, selectedSite } = useSiteContext();
   const [statusFilter, setStatusFilter] = useState('all');
-  const [leadFilter, setLeadFilter] = useState<ConversationLeadFilter>(
-    (searchParams.get('leadFilter') as ConversationLeadFilter) || 'all',
+  const [leadFilter, setLeadFilter] = useState<ConversationLeadFilter>(() =>
+    parseLeadFilterParam(searchParams.get('leadFilter')),
   );
   const [timeRange, setTimeRange] = useState<'all' | '7d' | '30d'>(
     searchParams.get('range') === '7d' || searchParams.get('range') === '30d'
@@ -140,23 +158,37 @@ export function InboxPage() {
   const [faqResults, setFaqResults] = useState<FaqGenerateTopicOutput[] | null>(null);
   const [toast, setToast] = useState('');
 
+  const updateInboxFilters = (patch: {
+    leadFilter?: ConversationLeadFilter;
+    range?: 'all' | '7d' | '30d';
+    modeScope?: 'all' | 'marketing';
+  }) => {
+    const nextLf = patch.leadFilter ?? leadFilter;
+    const nextRange = patch.range ?? timeRange;
+    const nextMode = patch.modeScope ?? modeScope;
+    setLeadFilter(nextLf);
+    setTimeRange(nextRange);
+    setModeScope(nextMode);
+
+    const nextParams = new URLSearchParams(searchParams);
+    if (nextLf === 'all') nextParams.delete('leadFilter');
+    else nextParams.set('leadFilter', nextLf);
+    if (nextRange === 'all') nextParams.delete('range');
+    else nextParams.set('range', nextRange);
+    if (nextMode === 'all') nextParams.delete('modeScope');
+    else nextParams.set('modeScope', nextMode);
+    setSearchParams(nextParams, { replace: true });
+  };
+
   useEffect(() => {
     if (searchParams.get('tab') === 'leads') {
       navigate('/leads', { replace: true });
       return;
     }
-    const lfParam = searchParams.get('leadFilter') as ConversationLeadFilter | null;
-    if (lfParam) {
-      setLeadFilter(lfParam);
-    }
+    setLeadFilter(parseLeadFilterParam(searchParams.get('leadFilter')));
     const rParam = searchParams.get('range');
-    if (rParam === '7d' || rParam === '30d') {
-      setTimeRange(rParam);
-    }
-    const mParam = searchParams.get('modeScope');
-    if (mParam === 'marketing') {
-      setModeScope('marketing');
-    }
+    setTimeRange(rParam === '7d' || rParam === '30d' ? rParam : 'all');
+    setModeScope(searchParams.get('modeScope') === 'marketing' ? 'marketing' : 'all');
     if (searchParams.get('id')) {
       setSelectedId(searchParams.get('id') || '');
       setMobilePane('chat');
@@ -480,7 +512,7 @@ export function InboxPage() {
                       borderColor: isActive ? 'var(--color-brand)' : undefined,
                       color: isActive ? 'var(--color-brand)' : undefined,
                     }}
-                    onClick={() => setLeadFilter(key)}
+                    onClick={() => updateInboxFilters({ leadFilter: key })}
                   >
                     {label}
                   </button>
@@ -511,7 +543,7 @@ export function InboxPage() {
                   <button
                     key={subKey}
                     type="button"
-                    onClick={() => setLeadFilter(subKey)}
+                    onClick={() => updateInboxFilters({ leadFilter: subKey })}
                     style={{
                       border:
                         leadFilter === subKey
@@ -539,7 +571,7 @@ export function InboxPage() {
                     type="button"
                     className="badge badge-blue"
                     style={{ border: 'none', cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: 3 }}
-                    onClick={() => setTimeRange('all')}
+                    onClick={() => updateInboxFilters({ range: 'all' })}
                     title="点击切换回全量历史时间范围"
                   >
                     时间：{timeRange === '30d' ? '近 30 天' : '近 7 天'} <X size={10} />
@@ -550,7 +582,7 @@ export function InboxPage() {
                     type="button"
                     className="badge badge-blue"
                     style={{ border: 'none', cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: 3 }}
-                    onClick={() => setModeScope('all')}
+                    onClick={() => updateInboxFilters({ modeScope: 'all' })}
                     title="点击显示包含纯客服站点的全部会话"
                   >
                     仅获客站点 <X size={10} />
@@ -951,7 +983,9 @@ export function InboxPage() {
                         type="button"
                         className="btn btn-sm"
                         style={{ height: 26, fontSize: 11.5, background: '#FFFFFF' }}
-                        onClick={() => navigate('/ai')}
+                        onClick={() =>
+                          navigate(`/ai?siteId=${encodeURIComponent(activeConv.siteId)}`)
+                        }
                       >
                         检查流程护栏 →
                       </button>

@@ -1169,13 +1169,14 @@ export class WidgetController {
 
     const masked = phone ? maskPhone(phone) : wechat;
     const confirmText = `已收到您的联系方式（${masked}）！我已第一时间同步给资深${marketingConfig.personaTitle}，${formatSlaPhrase(marketingConfig.slaText)}，为您提供 **${marketingConfig.valueHook}**。`;
+    const targetConversationId = conversationId || lead.conversationId;
 
-    if (conversationId) {
+    if (targetConversationId) {
       await this.db.pool.query(
         `INSERT INTO messages (conversation_id, sender_type, content, citations_json, tool_calls_json, confidence)
          VALUES ($1, 'ai', $2, '[]'::jsonb, $3::jsonb, 0.98)`,
         [
-          conversationId,
+          targetConversationId,
           confirmText,
           JSON.stringify([
             {
@@ -1187,7 +1188,7 @@ export class WidgetController {
           ]),
         ],
       );
-      this.realtime.emitConversationUpdated(conversationId, {
+      this.realtime.emitConversationUpdated(targetConversationId, {
         event: 'lead_captured',
         leadCaptured: true,
       });

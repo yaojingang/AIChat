@@ -203,10 +203,14 @@ export function PromptsPage() {
     if (!prompts.length) return;
     const paramFocus = searchParams.get('focus') || '';
     const paramSiteId = searchParams.get('siteId') || '';
+    const paramTestSiteId = searchParams.get('testSiteId') || '';
     const paramSample = searchParams.get('sampleMsg') || '';
     const paramTurn = Number(searchParams.get('turn') || '0');
-    const sig = `${paramSiteId}|${paramFocus}|${paramSample}|${paramTurn}`;
-    if (!paramFocus && !paramSiteId && !paramSample) return;
+    const lookupSiteId = paramSiteId || paramTestSiteId;
+    const sig = `${paramSiteId}|${paramTestSiteId}|${paramFocus}|${paramSample}|${paramTurn}`;
+    if (!paramFocus && !lookupSiteId && !paramSample) return;
+    // 等待站点列表加载完成后再执行基于站点的生效模板定位，避免冷启动竞态跳过
+    if (lookupSiteId && !sites.length) return;
     if (appliedDeepLinkRef.current === sig) return;
     appliedDeepLinkRef.current = sig;
 
@@ -215,11 +219,16 @@ export function PromptsPage() {
         setSelectedSiteId(paramSiteId);
       }
       setTestSiteId(paramSiteId);
-      const targetSite = sites.find((s) => s.id === paramSiteId);
+    } else if (paramTestSiteId && sites.some((s) => s.id === paramTestSiteId)) {
+      setTestSiteId(paramTestSiteId);
+    }
+
+    if (lookupSiteId && sites.some((s) => s.id === lookupSiteId)) {
+      const targetSite = sites.find((s) => s.id === lookupSiteId);
       const matchedPrompt =
         (targetSite?.promptId && prompts.find((p) => p.id === targetSite.promptId)) ||
-        prompts.find((p) => (p.boundSiteIds || []).includes(paramSiteId)) ||
-        prompts.find((p) => p.siteIds.includes(paramSiteId) && p.enabled) ||
+        prompts.find((p) => (p.boundSiteIds || []).includes(lookupSiteId)) ||
+        prompts.find((p) => p.siteIds.includes(lookupSiteId) && p.enabled) ||
         prompts.find((p) => p.isDefault && p.enabled) ||
         prompts[0];
       if (matchedPrompt && matchedPrompt.id !== activeId) {
@@ -235,7 +244,9 @@ export function PromptsPage() {
       setTestTurnCount(paramTurn);
     }
 
-    setTab('editor');
+    if (paramFocus || paramSample) {
+      setTab('editor');
+    }
     if (paramFocus) {
       setHighlightSection(paramFocus);
       window.setTimeout(() => {
@@ -915,7 +926,12 @@ export function PromptsPage() {
                           className="btn btn-sm"
                           onClick={() => {
                             setCarriedSampleBanner('');
-                            setSearchParams({}, { replace: true });
+                            const nextParams = new URLSearchParams(searchParams);
+                            nextParams.delete('focus');
+                            nextParams.delete('sampleMsg');
+                            nextParams.delete('turn');
+                            nextParams.delete('testSiteId');
+                            setSearchParams(nextParams, { replace: true });
                           }}
                         >
                           关闭提示

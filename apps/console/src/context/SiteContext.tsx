@@ -102,8 +102,15 @@ export function SiteProvider({ children }: { children: React.ReactNode }) {
       } catch {
         // ignore
       }
-      const nextSearch = normalized === 'all' ? '' : `?siteId=${encodeURIComponent(normalized)}`;
-      navigate(`${targetPath}${nextSearch}`);
+      const [pathAndQuery, hashPart] = targetPath.split('#');
+      const qIdx = pathAndQuery.indexOf('?');
+      const pathname = qIdx >= 0 ? pathAndQuery.slice(0, qIdx) : pathAndQuery;
+      const rawQuery = qIdx >= 0 ? pathAndQuery.slice(qIdx + 1) : '';
+      const params = new URLSearchParams(rawQuery);
+      if (normalized === 'all') params.delete('siteId');
+      else params.set('siteId', normalized);
+      const qs = params.toString();
+      navigate(`${pathname}${qs ? `?${qs}` : ''}${hashPart ? `#${hashPart}` : ''}`);
     },
     [navigate],
   );

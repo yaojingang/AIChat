@@ -156,24 +156,24 @@ export class DashboardController {
           COUNT(*) FILTER (WHERE status = 'handoff_pending')::int AS pending_handoff,
           COUNT(*) FILTER (WHERE status = 'human_active')::int AS human_active,
           COUNT(*) FILTER (WHERE status = 'resolved' AND resolved_by = 'human')::int AS resolved_human,
-          COUNT(*) FILTER (WHERE ${AI_OWNED_EXPR})::int AS ai_handled,
-          COUNT(*) FILTER (WHERE ${HUMAN_OWNED_EXPR})::int AS human_handoff_total,
-          COUNT(*) FILTER (WHERE lead_captured = TRUE)::int AS lead_captured_convs,
+          COUNT(*) FILTER (WHERE ${C_AI_OWNED_EXPR})::int AS ai_handled,
+          COUNT(*) FILTER (WHERE ${C_HUMAN_OWNED_EXPR})::int AS human_handoff_total,
+          COUNT(*) FILTER (WHERE ${cAnalytics.isConverted})::int AS lead_captured_convs,
           COUNT(*) FILTER (
-            WHERE LOWER(COALESCE(BTRIM(sentiment), '')) IN ('positive', '满意', '正向', '高意向', '积极', '友好', '好评')
+            WHERE LOWER(COALESCE(BTRIM(c.sentiment), '')) IN ('positive', '满意', '正向', '高意向', '积极', '友好', '好评')
           )::int AS sentiment_positive,
           COUNT(*) FILTER (
-            WHERE LOWER(COALESCE(BTRIM(sentiment), '')) IN ('negative', '焦急', '焦虑', '急迫', '不满', '投诉', '愤怒', '负向', '差评')
+            WHERE LOWER(COALESCE(BTRIM(c.sentiment), '')) IN ('negative', '焦急', '焦虑', '急迫', '不满', '投诉', '愤怒', '负向', '差评')
           )::int AS sentiment_negative,
           COUNT(*) FILTER (
-            WHERE LOWER(COALESCE(BTRIM(sentiment), '')) NOT IN (
+            WHERE LOWER(COALESCE(BTRIM(c.sentiment), '')) NOT IN (
               'positive', '满意', '正向', '高意向', '积极', '友好', '好评',
               'negative', '焦急', '焦虑', '急迫', '不满', '投诉', '愤怒', '负向', '差评'
             )
           )::int AS sentiment_neutral,
-          COUNT(ai_confidence_avg)::int AS conf_samples,
-          ROUND(AVG(ai_confidence_avg) * 100, 1) AS avg_conf_pct
-         FROM conversations WHERE tenant_id = $1${convSiteFilter}`,
+          COUNT(c.ai_confidence_avg)::int AS conf_samples,
+          ROUND(AVG(c.ai_confidence_avg) * 100, 1) AS avg_conf_pct
+         FROM conversations c WHERE c.tenant_id = $1${cAliasSiteFilter}`,
         convParams,
       ),
       // 2. 多站点维度统计（统一使用互斥归属口径与 NULL 区分无样本）

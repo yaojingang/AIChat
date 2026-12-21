@@ -657,7 +657,7 @@ export class LeadsController {
 
     const actorLabel = req.actor?.actorLabel || 'admin';
     if (d.status && d.status !== cur.status) {
-      if (cur.conversation_id) {
+      if (cur.conversation_id || cur.visitor_id) {
         await this.db.pool.query(
           `UPDATE conversations c
            SET lead_captured = EXISTS (
@@ -671,11 +671,16 @@ export class LeadsController {
                    AND l.visitor_id = c.visitor_id
                    AND l.site_id = c.site_id
                    AND l.created_at >= c.created_at - INTERVAL '2 hours'
+                   AND l.created_at <= c.updated_at + INTERVAL '2 hours'
                  )
                )
            )
-           WHERE c.id = $1 AND c.tenant_id = $2`,
-          [cur.conversation_id, DEFAULT_TENANT_ID],
+           WHERE c.tenant_id = $1
+             AND (
+               ($2::uuid IS NOT NULL AND c.id = $2)
+               OR ($3::uuid IS NOT NULL AND c.visitor_id = $3 AND c.site_id = $4)
+             )`,
+          [DEFAULT_TENANT_ID, cur.conversation_id || null, cur.visitor_id || null, cur.site_id],
         );
       }
       await this.leadsService.logActivity({
@@ -719,11 +724,12 @@ export class LeadsController {
   async deleteLead(@Param('id') id: string, @Req() req: AuthenticatedRequest) {
     if (!UUID_RE.test(id)) throw new BadRequestException('Invalid lead id');
     const res = await this.db.pool.query(
-      `DELETE FROM leads WHERE id = $1 AND tenant_id = $2 RETURNING phone, wechat, conversation_id`,
+      `DELETE FROM leads WHERE id = $1 AND tenant_id = $2 RETURNING phone, wechat, site_id, conversation_id, visitor_id`,
       [id, DEFAULT_TENANT_ID],
     );
     if (!res.rows[0]) throw new NotFoundException('Lead not found');
-    if (res.rows[0].conversation_id) {
+    const delRow = res.rows[0];
+    if (delRow.conversation_id || delRow.visitor_id) {
       await this.db.pool.query(
         `UPDATE conversations c
          SET lead_captured = EXISTS (
@@ -737,11 +743,16 @@ export class LeadsController {
                  AND l.visitor_id = c.visitor_id
                  AND l.site_id = c.site_id
                  AND l.created_at >= c.created_at - INTERVAL '2 hours'
+                 AND l.created_at <= c.updated_at + INTERVAL '2 hours'
                )
              )
          )
-         WHERE c.id = $1 AND c.tenant_id = $2`,
-        [res.rows[0].conversation_id, DEFAULT_TENANT_ID],
+         WHERE c.tenant_id = $1
+           AND (
+             ($2::uuid IS NOT NULL AND c.id = $2)
+             OR ($3::uuid IS NOT NULL AND c.visitor_id = $3 AND c.site_id = $4)
+           )`,
+        [DEFAULT_TENANT_ID, delRow.conversation_id || null, delRow.visitor_id || null, delRow.site_id],
       );
     }
     await this.audit.log({
