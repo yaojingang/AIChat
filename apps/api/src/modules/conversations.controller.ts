@@ -18,6 +18,14 @@ import { AuditService } from '../common/audit.service.js';
 import { RequireScopes } from '../common/auth.types.js';
 import type { AuthenticatedRequest } from '../common/auth.guard.js';
 import { FaqService } from './faq.service.js';
+import {
+  buildConvAnalyticsSql,
+  buildLeadFilterSqlClause,
+  UNCONVERTED_REASON_META,
+  type UnconvertedReasonKey,
+} from '../lib/unconverted-analytics.js';
+
+const BIZ_TZ = 'Asia/Shanghai';
 
 const sendMessageSchema = z.object({
   content: z.string().min(1).max(4000),
@@ -93,7 +101,7 @@ export class ConversationsController {
     );
 
     await this.db.pool.query(
-      `UPDATE conversations SET summary = $1, sentiment = $2, updated_at = NOW() WHERE id = $3`,
+      `UPDATE conversations SET summary = $1, sentiment = $2 WHERE id = $3`,
       [analysis.summary, analysis.sentiment, conversationId],
     );
 
@@ -107,31 +115,56 @@ export class ConversationsController {
     @Query('status') status = 'all',
     @Query('siteId') siteId?: string,
     @Query('q') q?: string,
+    @Query('leadFilter') leadFilter = 'all',
+    @Query('range') range = 'all',
+    @Query('modeScope') modeScope = 'all',
   ) {
     const params: unknown[] = [DEFAULT_TENANT_ID];
     const where: string[] = ['c.tenant_id = $1'];
+    const cAnalytics = buildConvAnalyticsSql('c');
 
     if (status && status !== 'all') {
       params.push(status);
       where.push(`c.status = $${params.length}`);
     }
     const uuidRe = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-    if (siteId && siteId !== 'all' && uuidRe.test(siteId)) {
+    const hasSpecificSite = Boolean(siteId && siteId !== 'all' && uuidRe.test(siteId));
+    if (hasSpecificSite) {
       params.push(siteId);
       where.push(`c.site_id = $${params.length}`);
+    } else if (modeScope === 'marketing') {
+      where.push(`COALESCE(s.chat_mode, 'hybrid') IN ('marketing', 'hybrid')`);
     }
+
+    if (range === '7d' || range === '30d') {
+      const dayOffset = range === '30d' ? 29 : 6;
+      where.push(
+        `(c.created_at AT TIME ZONE '${BIZ_TZ}')::date >= ((NOW() AT TIME ZONE '${BIZ_TZ}')::date - ${dayOffset})`,
+      );
+    }
+
     if (q && q.trim()) {
       params.push(`%${q.trim()}%`);
       where.push(
-        `(v.name ILIKE $${params.length} OR v.email ILIKE $${params.length} OR c.summary ILIKE $${params.length} OR s.name ILIKE $${params.length})`,
+        `(v.name ILIKE $${params.length} OR v.email ILIKE $${params.length} OR c.summary ILIKE $${params.length} OR c.last_visitor_message ILIKE $${params.length} OR s.name ILIKE $${params.length})`,
       );
     }
+
+    // 在 leadFilter 过滤前计算各留资转化分类的快速计数（与当前站点/时间窗口/关键词同步）
+    const baseWhereSql = where.join(' AND ');
+    const filterClause = buildLeadFilterSqlClause(leadFilter, 'c');
+    const listWhereSql = filterClause ? `${baseWhereSql} AND ${filterClause}` : baseWhereSql;
 
     const sql = `
       SELECT
         c.id, c.site_id, c.status, c.assignee_agent_id, c.ai_confidence_avg,
         c.sentiment, c.summary, c.resolved_by, c.lead_captured, c.entry_channel, c.updated_at,
-        s.name AS site_name, s.theme_json AS site_theme_json,
+        c.visitor_turn_count, c.ai_turn_count, c.lead_card_shown_count, c.lead_card_first_turn,
+        c.high_intent_hit, c.lead_objection_hit, c.last_visitor_message,
+        (${cAnalytics.hasValidLead}) AS effective_lead_captured,
+        (${cAnalytics.stateCaseExpr}) AS conv_lead_state,
+        (${cAnalytics.reasonCaseExpr}) AS unconverted_reason,
+        s.name AS site_name, s.theme_json AS site_theme_json, s.chat_mode AS site_chat_mode,
         v.name AS visitor_name, v.email AS visitor_email, v.hmac_verified,
         v.visit_count, v.visitor_uid,
         v.attributes_json AS visitor_attrs, v.last_page_url,
@@ -144,22 +177,46 @@ export class ConversationsController {
       FROM conversations c
       JOIN sites s ON s.id = c.site_id
       JOIN visitors v ON v.id = c.visitor_id
-      WHERE ${where.join(' AND ')}
+      WHERE ${listWhereSql}
       ORDER BY
         CASE c.status WHEN 'handoff_pending' THEN 0 WHEN 'human_active' THEN 1 WHEN 'ai_active' THEN 2 ELSE 3 END,
         c.updated_at DESC
     `;
 
-    const res = await this.db.pool.query(sql, params);
+    const countsSql = `
+      SELECT
+        COUNT(*)::int AS total,
+        COUNT(*) FILTER (WHERE ${cAnalytics.isConverted})::int AS captured,
+        COUNT(*) FILTER (WHERE ${cAnalytics.isUnconverted})::int AS unconverted,
+        COUNT(*) FILTER (WHERE ${cAnalytics.reasonObjection})::int AS unconverted_objection,
+        COUNT(*) FILTER (WHERE ${cAnalytics.reasonGapOrHandoff})::int AS unconverted_gap_handoff,
+        COUNT(*) FILTER (WHERE ${cAnalytics.reasonCardIgnored})::int AS unconverted_card_ignored,
+        COUNT(*) FILTER (WHERE ${cAnalytics.reasonNoInvite})::int AS unconverted_no_invite,
+        COUNT(*) FILTER (WHERE ${cAnalytics.isShallowBounce})::int AS shallow_bounce,
+        COUNT(*) FILTER (WHERE ${cAnalytics.isActiveInProgress})::int AS active_chat
+      FROM conversations c
+      JOIN sites s ON s.id = c.site_id
+      JOIN visitors v ON v.id = c.visitor_id
+      WHERE ${baseWhereSql}
+    `;
+
+    const [res, countsRes] = await Promise.all([
+      this.db.pool.query(sql, params),
+      this.db.pool.query(countsSql, params),
+    ]);
+
     const items = res.rows.map((r) => {
       const theme = (r.site_theme_json || {}) as Record<string, unknown>;
       const attrs = (r.visitor_attrs || {}) as Record<string, unknown>;
+      const reasonKey = r.unconverted_reason ? (String(r.unconverted_reason) as UnconvertedReasonKey) : null;
+      const reasonMeta = reasonKey ? UNCONVERTED_REASON_META[reasonKey] : null;
       return {
         id: r.id,
         siteId: r.site_id,
         siteName: r.site_name,
         siteShortName: String(theme.shortName || r.site_name),
         siteColor: String(theme.themeColor || '#0F62FE'),
+        siteChatMode: String(r.site_chat_mode || 'hybrid'),
         status: r.status,
         assigneeAgentId: r.assignee_agent_id,
         confidence: Number(r.ai_confidence_avg ?? 0.85),
@@ -169,7 +226,20 @@ export class ConversationsController {
         visitorName: r.visitor_name || '匿名访客',
         visitorEmail: r.visitor_email || '未登录访客',
         hmacVerified: Boolean(r.hmac_verified),
-        leadCaptured: Boolean(r.lead_captured),
+        leadCaptured: Boolean(r.effective_lead_captured ?? r.lead_captured),
+        convLeadState: String(r.conv_lead_state || 'active_chat'),
+        unconvertedReason: reasonKey,
+        unconvertedReasonLabel: reasonMeta?.shortLabel || null,
+        visitorTurnCount: Number(r.visitor_turn_count ?? 0),
+        aiTurnCount: Number(r.ai_turn_count ?? 0),
+        leadCardShownCount: Number(r.lead_card_shown_count ?? 0),
+        leadCardFirstTurn:
+          r.lead_card_first_turn !== null && r.lead_card_first_turn !== undefined
+            ? Number(r.lead_card_first_turn)
+            : null,
+        highIntentHit: Boolean(r.high_intent_hit),
+        leadObjectionHit: Boolean(r.lead_objection_hit),
+        lastVisitorMessage: String(r.last_visitor_message || ''),
         entryChannel: String(r.entry_channel || 'widget_embedded'),
         visitCount: Number(r.visit_count ?? 1),
         plan: String(attrs.plan || '标准访客'),
@@ -180,15 +250,34 @@ export class ConversationsController {
       };
     });
 
-    return { items };
+    const cnt = countsRes.rows[0] || {};
+    return {
+      items,
+      leadFilterCounts: {
+        all: Number(cnt.total ?? 0),
+        captured: Number(cnt.captured ?? 0),
+        unconverted: Number(cnt.unconverted ?? 0),
+        unconverted_objection: Number(cnt.unconverted_objection ?? 0),
+        unconverted_gap_handoff: Number(cnt.unconverted_gap_handoff ?? 0),
+        unconverted_card_ignored: Number(cnt.unconverted_card_ignored ?? 0),
+        unconverted_no_invite: Number(cnt.unconverted_no_invite ?? 0),
+        shallow_bounce: Number(cnt.shallow_bounce ?? 0),
+        active_chat: Number(cnt.active_chat ?? 0),
+      },
+    };
   }
 
   @RequireScopes('read')
   @Get(':id')
   async getConversation(@Param('id') id: string) {
+    const cAnalytics = buildConvAnalyticsSql('c');
     const convRes = await this.db.pool.query(
       `SELECT
-        c.*, s.name AS site_name, s.theme_json AS site_theme_json,
+        c.*,
+        (${cAnalytics.hasValidLead}) AS effective_lead_captured,
+        (${cAnalytics.stateCaseExpr}) AS conv_lead_state,
+        (${cAnalytics.reasonCaseExpr}) AS unconverted_reason,
+        s.name AS site_name, s.theme_json AS site_theme_json, s.chat_mode AS site_chat_mode,
         v.name AS visitor_name, v.email AS visitor_email, v.hmac_verified,
         v.visit_count, v.visitor_uid,
         v.attributes_json AS visitor_attrs, v.last_page_url
@@ -204,7 +293,7 @@ export class ConversationsController {
 
     const [msgRes, qaRes, leadRes, historyRes] = await Promise.all([
       this.db.pool.query(
-        `SELECT id, sender_type, content, citations_json, tool_calls_json, confidence, internal_note, created_at
+        `SELECT id, sender_type, content, citations_json, tool_calls_json, confidence, internal_note, lead_card_shown, created_at
          FROM messages WHERE conversation_id = $1 ORDER BY created_at ASC`,
         [id],
       ),
@@ -214,7 +303,7 @@ export class ConversationsController {
       ),
       this.db.pool.query(
         `SELECT * FROM leads
-         WHERE tenant_id = $1 AND (conversation_id = $2 OR ($3::uuid IS NOT NULL AND visitor_id = $3))
+         WHERE tenant_id = $1 AND status != 'invalid' AND (conversation_id = $2 OR ($3::uuid IS NOT NULL AND visitor_id = $3))
          ORDER BY updated_at DESC LIMIT 1`,
         [DEFAULT_TENANT_ID, id, r.visitor_id || null],
       ),
@@ -233,6 +322,8 @@ export class ConversationsController {
     const attrs = (r.visitor_attrs || {}) as Record<string, unknown>;
     const qa = qaRes.rows[0];
     const leadRow = leadRes.rows[0];
+    const reasonKey = r.unconverted_reason ? (String(r.unconverted_reason) as UnconvertedReasonKey) : null;
+    const reasonMeta = reasonKey ? UNCONVERTED_REASON_META[reasonKey] : null;
 
     return {
       item: {
@@ -241,6 +332,7 @@ export class ConversationsController {
         siteName: r.site_name,
         siteShortName: String(theme.shortName || r.site_name),
         siteColor: String(theme.themeColor || '#0F62FE'),
+        siteChatMode: String(r.site_chat_mode || 'hybrid'),
         status: r.status,
         assigneeAgentId: r.assignee_agent_id,
         confidence: Number(r.ai_confidence_avg ?? 0.85),
@@ -250,7 +342,30 @@ export class ConversationsController {
         visitorName: r.visitor_name || '匿名访客',
         visitorEmail: r.visitor_email || '未登录访客',
         hmacVerified: Boolean(r.hmac_verified),
-        leadCaptured: Boolean(r.lead_captured),
+        leadCaptured: Boolean(r.effective_lead_captured ?? r.lead_captured),
+        convLeadState: String(r.conv_lead_state || 'active_chat'),
+        unconvertedReason: reasonKey,
+        unconvertedDiagnosis: reasonMeta
+          ? {
+              key: reasonMeta.key,
+              label: reasonMeta.label,
+              shortLabel: reasonMeta.shortLabel,
+              color: reasonMeta.color,
+              prescription: reasonMeta.prescription,
+              actionLabel: reasonMeta.actionLabel,
+              actionTarget: reasonMeta.actionTarget,
+            }
+          : null,
+        visitorTurnCount: Number(r.visitor_turn_count ?? 0),
+        aiTurnCount: Number(r.ai_turn_count ?? 0),
+        leadCardShownCount: Number(r.lead_card_shown_count ?? 0),
+        leadCardFirstTurn:
+          r.lead_card_first_turn !== null && r.lead_card_first_turn !== undefined
+            ? Number(r.lead_card_first_turn)
+            : null,
+        highIntentHit: Boolean(r.high_intent_hit),
+        leadObjectionHit: Boolean(r.lead_objection_hit),
+        lastVisitorMessage: String(r.last_visitor_message || ''),
         entryChannel: String(r.entry_channel || 'widget_embedded'),
         visitCount: Number(r.visit_count ?? 1),
         visitorUid: r.visitor_uid ? String(r.visitor_uid) : null,
@@ -319,6 +434,7 @@ export class ConversationsController {
           toolCalls: Array.isArray(m.tool_calls_json) ? m.tool_calls_json : [],
           confidence: m.confidence !== null ? Number(m.confidence) : null,
           internalNote: Boolean(m.internal_note),
+          leadCardShown: Boolean(m.lead_card_shown),
           createdAt: m.created_at,
         })),
       },
@@ -352,11 +468,16 @@ export class ConversationsController {
 
     if (!internalNote && exists.rows[0].status === 'handoff_pending') {
       await this.db.pool.query(
-        `UPDATE conversations SET status = 'human_active', assignee_agent_id = $1, updated_at = NOW() WHERE id = $2`,
+        `UPDATE conversations
+         SET status = 'human_active', assignee_agent_id = $1, ai_turn_count = ai_turn_count + 1, updated_at = NOW()
+         WHERE id = $2`,
         [agentName, id],
       );
-    } else {
-      await this.db.pool.query(`UPDATE conversations SET updated_at = NOW() WHERE id = $1`, [id]);
+    } else if (!internalNote) {
+      await this.db.pool.query(
+        `UPDATE conversations SET ai_turn_count = ai_turn_count + 1, updated_at = NOW() WHERE id = $1`,
+        [id],
+      );
     }
 
     await this.audit.log({

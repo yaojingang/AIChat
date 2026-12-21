@@ -978,7 +978,7 @@ export function AiProvidersPage() {
       {tab === 'providers' && (
         <section className="panel">
           <div className="panel-head">
-            <h2>AI API 供应商配置（AES-256-GCM 密文存储）</h2>
+            <h2>AI API 供应商</h2>
             <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
               {chatReplyRoute?.primaryProviderName && chatReplyRoute?.primaryModel ? (
                 <span className="badge badge-green">
@@ -989,7 +989,6 @@ export function AiProvidersPage() {
                   新增启用供应商后将自动绑定至「在线客服主回复」
                 </span>
               )}
-              <span className="badge badge-blue">OpenAI 兼容 / Anthropic / Gemini / Ollama</span>
             </div>
           </div>
           <table className="data-table provider-table">
@@ -1172,14 +1171,7 @@ export function AiProvidersPage() {
       {tab === 'routes' && (
         <section className="panel">
           <div className="panel-head" style={{ flexWrap: 'wrap', gap: 10 }}>
-            <div>
-              <h2>场景化模型路由表（修改即刻热生效 · 支持主备容灾与日预算熔断）</h2>
-              <div style={{ fontSize: 11.5, color: 'var(--color-sub)', marginTop: 2 }}>
-                {routeScopeSiteId === 'default'
-                  ? '当前编辑：租户全局默认策略（所有未单独覆写的站点将自动继承）'
-                  : '当前编辑：单站点覆写策略（未覆写项自动继承租户默认，支持一键恢复继承）'}
-              </div>
-            </div>
+            <h2>场景化模型路由</h2>
             <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
               <span style={{ fontSize: 12, color: 'var(--color-sub)' }}>配置作用域：</span>
               <select
@@ -1228,7 +1220,7 @@ export function AiProvidersPage() {
                         )}
                       </div>
                       <div style={{ fontSize: 11, color: 'var(--color-faint)' }}>
-                        <code>{r.scene}</code> · {meta.desc}
+                        <code>{r.scene}</code>
                       </div>
                     </td>
                     <td style={{ minWidth: 190 }}>
@@ -1382,26 +1374,27 @@ export function AiProvidersPage() {
 
           <div className="kpi-grid">
             <div className="kpi-card">
-              <div className="kpi-label">总调用次数</div>
+              <div className="kpi-label">
+                <span>总调用次数</span>
+                <span className="badge badge-green num">
+                  成功率 {usageData?.summary.successRatePct ?? 100}%
+                </span>
+              </div>
               <div className="kpi-value num">{usageData?.summary.totalCalls ?? 0}</div>
-              <div className="kpi-sub">成功率 {usageData?.summary.successRatePct ?? 100}%</div>
             </div>
             <div className="kpi-card">
               <div className="kpi-label">总 Token 消耗</div>
               <div className="kpi-value num">{(usageData?.summary.totalTokens ?? 0).toLocaleString()}</div>
-              <div className="kpi-sub">涵盖全部 7 大 AI 场景</div>
             </div>
             <div className="kpi-card">
               <div className="kpi-label">平均响应延迟</div>
               <div className="kpi-value num">{usageData?.summary.avgLatencyMs ?? 0}ms</div>
-              <div className="kpi-sub">外部模型推理耗时</div>
             </div>
             <div className="kpi-card">
               <div className="kpi-label">备用切换 / 报错</div>
               <div className="kpi-value num">
                 {usageData?.summary.fallbackCalls ?? 0} / {usageData?.summary.errorCalls ?? 0}
               </div>
-              <div className="kpi-sub">自动容灾保护记录</div>
             </div>
           </div>
 
@@ -1492,12 +1485,6 @@ export function AiProvidersPage() {
                       </span>
                     )}
                   </div>
-                  <div className="provider-modal-sub">
-                    <span>AES-256-GCM 密文存储 · 保存后即刻热生效</span>
-                    {editingProvider && (
-                      <span>· 当前密钥：{editingProvider.apiKeyMasked}</span>
-                    )}
-                  </div>
                 </div>
               </div>
 
@@ -1583,7 +1570,7 @@ export function AiProvidersPage() {
                       <span className="provider-section-title">
                         <Sparkles size={14} style={{ color: 'var(--color-brand)' }} /> 快捷填充主流厂商预设
                       </span>
-                      {editingId ? (
+                      {editingId && (
                         <button
                           type="button"
                           className="provider-quick-pill"
@@ -1591,8 +1578,6 @@ export function AiProvidersPage() {
                         >
                           收起预设
                         </button>
-                      ) : (
-                        <span className="provider-section-hint">一键填充协议、地址与推荐模型</span>
                       )}
                     </div>
                     <div className="provider-preset-strip">
@@ -1609,10 +1594,7 @@ export function AiProvidersPage() {
                     </div>
                   </div>
                 ) : (
-                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10 }}>
-                    <span style={{ fontSize: 11.5, color: 'var(--color-faint)' }}>
-                      需切换主流厂商模板？可展开一键填充协议与地址（保留原密钥）
-                    </span>
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'flex-end', gap: 10 }}>
                     <button
                       type="button"
                       className="provider-quick-pill"
@@ -1630,7 +1612,6 @@ export function AiProvidersPage() {
                     <span className="provider-section-title">
                       <Server size={14} style={{ color: 'var(--color-brand)' }} /> 基础信息与接口协议
                     </span>
-                    <span className="provider-section-hint">跨站点共享的统一 AI 接入通道</span>
                   </div>
 
                   <div className="grid-2" style={{ gap: 12 }}>
@@ -1708,7 +1689,6 @@ export function AiProvidersPage() {
                     <span className="provider-section-title">
                       <KeyRound size={14} style={{ color: 'var(--color-brand)' }} /> API Key 安全凭据
                     </span>
-                    <span className="provider-section-hint">入库前强制 AES-256-GCM 加密</span>
                   </div>
 
                   {editingProvider && (
@@ -1758,7 +1738,6 @@ export function AiProvidersPage() {
                     <span className="provider-section-title">
                       <SlidersHorizontal size={14} style={{ color: 'var(--color-brand)' }} /> 支持项与运行参数
                     </span>
-                    <span className="provider-section-hint">超时、重试与自定义请求头</span>
                   </div>
 
                   <div className="grid-2" style={{ gap: 12 }}>
@@ -1828,15 +1807,8 @@ export function AiProvidersPage() {
                   {/* Custom Extra Headers */}
                   <div className="provider-headers-box">
                     <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
-                      <div>
-                        <div style={{ fontSize: 12, fontWeight: 600, color: 'var(--color-ink)' }}>
-                          自定义请求头 (Extra Headers)
-                        </div>
-                        <div style={{ fontSize: 11, color: 'var(--color-faint)' }}>
-                          {editingId
-                            ? '如无需修改原有自定义请求头请保持关闭；开启后将用下方键值覆盖并加密存储'
-                            : '可选：适配 OpenRouter、Azure 或私有网关的自定义 HTTP Header'}
-                        </div>
+                      <div style={{ fontSize: 12, fontWeight: 600, color: 'var(--color-ink)' }}>
+                        自定义请求头 (Extra Headers)
                       </div>
                       {editingId ? (
                         <button
@@ -2222,9 +2194,6 @@ export function AiProvidersPage() {
                               );
                             })}
                           </div>
-                          <span style={{ fontSize: 11, color: 'var(--color-faint)' }}>
-                            点击切换该模型支持的能力项
-                          </span>
                         </div>
                       </div>
                     );
@@ -2288,15 +2257,9 @@ export function AiProvidersPage() {
                     {probeBanner.ok ? <CheckCircle2 size={14} /> : <AlertTriangle size={14} />}
                     {probeBanner.text}
                   </span>
-                ) : (
-                  <span style={{ fontSize: 12, color: 'var(--color-sub)' }}>
-                    {editingId
-                      ? isEditDirty
-                        ? '检测到未保存修改，点击右侧「保存修改」后即刻热生效。'
-                        : '当前配置已与线上同步。'
-                      : '密钥入库前使用 AES-256-GCM 加密，保存后可直接绑定至 7 大业务场景。'}
-                  </span>
-                )}
+                ) : editingId && isEditDirty ? (
+                  <span style={{ fontSize: 12, color: 'var(--color-sub)' }}>有未保存修改</span>
+                ) : null}
               </div>
 
               <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexShrink: 0 }}>

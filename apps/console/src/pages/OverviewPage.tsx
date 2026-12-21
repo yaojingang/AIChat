@@ -3,18 +3,21 @@ import { useNavigate } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   Activity,
+  AlertCircle,
   ArrowUpRight,
   BookOpen,
   Cpu,
   ExternalLink,
   Layers,
+  MessageSquareDashed,
   Phone,
   ShieldCheck,
+  Sliders,
   Sparkles,
   Terminal,
 } from 'lucide-react';
 import { Layout } from '../components/Layout';
-import { apiFetch, OverviewResponse } from '../lib/api';
+import { ActorInfo, apiFetch, OverviewResponse, UnconvertedRootCauseItem } from '../lib/api';
 import { useSiteContext } from '../context/SiteContext';
 import {
   ActivityHeatmapSvg,
@@ -326,6 +329,14 @@ function OverviewContent() {
     useSiteContext();
   const [range, setRange] = useState<'7d' | '30d'>('7d');
   const [rankTab, setRankTab] = useState<'intents' | 'keywords' | 'gaps'>('intents');
+  const [unconvScope, setUnconvScope] = useState<'marketing' | 'all'>('marketing');
+  const [showUnconvTrend, setShowUnconvTrend] = useState<boolean>(true);
+
+  const { data: meData } = useQuery({
+    queryKey: ['auth-me'],
+    queryFn: () => apiFetch<{ actor: ActorInfo | null }>('/api/v1/auth/me'),
+    staleTime: 60_000,
+  });
 
   const { data, isLoading } = useQuery({
     queryKey: ['dashboard-overview', range, selectedSiteId],
@@ -361,10 +372,65 @@ function OverviewContent() {
   const ac = data?.aiCenter;
   const hm = data?.activityHeatmap;
   const sp = data?.systemPulse;
+  const ua = data?.unconvertedAnalytics;
+  const isAgent = meData?.actor?.role === 'agent';
+  const hideFaqTab =
+    data?.moduleFlags?.faqModuleEnabled === false &&
+    Boolean(data?.moduleFlags?.faqHideMenuWhenDisabled);
+
+  const effectiveUnconvScope: 'marketing' | 'all' =
+    selectedSiteId !== 'all' ? 'all' : unconvScope;
+  const uv =
+    effectiveUnconvScope === 'all' ? ua?.all : (ua?.marketing ?? ua?.all);
+
+  const trendUnconvSeries =
+    selectedSiteId !== 'all'
+      ? data?.trends.unconvertedChatsAll || data?.trends.unconvertedChats || []
+      : effectiveUnconvScope === 'all'
+        ? data?.trends.unconvertedChatsAll || data?.trends.unconvertedChats || []
+        : data?.trends.unconvertedChatsMarketing || data?.trends.unconvertedChats || [];
 
   const trendAiSum = (data?.trends.aiSolved || []).reduce((a, b) => a + b, 0);
   const trendHuSum = (data?.trends.humanHandoff || []).reduce((a, b) => a + b, 0);
   const trendLeadSum = (data?.trends.leadsCaptured || []).reduce((a, b) => a + b, 0);
+  const trendUnconvSum = trendUnconvSeries.reduce((a, b) => a + b, 0);
+
+  const buildInboxUnconvLink = (filterKey = 'unconverted', convId?: string) => {
+    const qs = new URLSearchParams();
+    qs.set('leadFilter', filterKey);
+    qs.set('range', range);
+    if (selectedSiteId === 'all' && effectiveUnconvScope === 'marketing') {
+      qs.set('modeScope', 'marketing');
+    }
+    if (convId) {
+      qs.set('id', convId);
+    }
+    return `/inbox?${qs.toString()}`;
+  };
+
+  const handleOptimizationAction = (reason: UnconvertedRootCauseItem, sampleQuestion?: string) => {
+    const qs = new URLSearchParams();
+    if (selectedSiteId !== 'all') {
+      qs.set('siteId', selectedSiteId);
+    }
+    if (sampleQuestion && sampleQuestion.trim()) {
+      qs.set('sampleMsg', sampleQuestion.trim().slice(0, 200));
+    }
+    if (reason.actionTarget === 'prompts_objection') {
+      qs.set('focus', 'objectionHandling');
+      navigate(`/prompts?${qs.toString()}`);
+    } else if (reason.actionTarget === 'prompts_lead_guide') {
+      qs.set('focus', 'leadGuidePrompt');
+      navigate(`/prompts?${qs.toString()}`);
+    } else if (reason.actionTarget === 'prompts_timing') {
+      qs.set('focus', 'leadTiming');
+      navigate(`/prompts?${qs.toString()}`);
+    } else if ((sc?.knowledgeGaps ?? 0) > 0) {
+      navigate('/analytics');
+    } else {
+      navigate('/ai');
+    }
+  };
 
   const donutSegments = cb
     ? [
@@ -536,7 +602,6 @@ function OverviewContent() {
                   </span>
                 </div>
                 <h2 className="od-hero-title">{hs?.headline || '智能客服运行概览'}</h2>
-                <p className="od-hero-desc">{hs?.description}</p>
                 <div className="od-hero-meta-strip">
                   <span>
                     会话消息 <strong className="num">{cb?.totalMessages ?? 0}</strong> 条
@@ -567,7 +632,9 @@ function OverviewContent() {
                   <span className={`badge badge-${m.aiResolutionRate.tone}`}>{m.aiResolutionRate.delta}</span>
                 </div>
                 <div className="od-hero-kpi-val num">{m.aiResolutionRate.value}</div>
-                <div className="od-hero-kpi-note">{m.aiResolutionRate.note}</div>
+                {m.aiResolutionRate.note && !m.aiResolutionRate.note.includes('尚未执行') && (
+                  <div className="od-hero-kpi-note">{m.aiResolutionRate.note}</div>
+                )}
               </button>
 
               <button type="button" className="od-hero-kpi" onClick={() => navigate('/inbox')}>
@@ -576,7 +643,6 @@ function OverviewContent() {
                   <span className={`badge badge-${m.todaySessions.tone}`}>{m.todaySessions.delta}</span>
                 </div>
                 <div className="od-hero-kpi-val num">{m.todaySessions.value}</div>
-                <div className="od-hero-kpi-note">{m.todaySessions.note}</div>
               </button>
 
               <button type="button" className="od-hero-kpi" onClick={() => navigate('/leads')}>
@@ -586,12 +652,22 @@ function OverviewContent() {
                     {(sc?.newLeads ?? 0) > 0 ? `${sc?.newLeads} 待跟进` : '已全部跟进'}
                   </span>
                 </div>
-                <div className="od-hero-kpi-val num">{lf?.leadsCaptured ?? sc?.totalLeads ?? 0}</div>
-                <div className="od-hero-kpi-note">
-                  {lf?.avgLeadScore !== null && lf?.avgLeadScore !== undefined
-                    ? `均分 ${lf.avgLeadScore} · AI 已清洗 ${lf.cleanStats.cleaned}/${lf.totalLeadsRaw ?? lf.leadsCaptured} · A级 ${lf.intentLevels.A}`
-                    : '暂无有效留资线索'}
+                <div className="od-hero-kpi-val num">
+                  {lf?.leadsCaptured ?? sc?.totalLeads ?? 0}
+                  {uv && uv.conversionRatePct !== null && (
+                    <small className="od-hero-kpi-subval">· 转化 {uv.conversionRatePct}%</small>
+                  )}
                 </div>
+                {uv && uv.unconvertedCount > 0 ? (
+                  <div className="od-hero-kpi-note">
+                    {range === '30d' ? '30日' : '7日'}未留资 {uv.unconvertedCount} 条 · A级 {lf?.intentLevels.A ?? 0}
+                  </div>
+                ) : lf?.avgLeadScore !== null && lf?.avgLeadScore !== undefined ? (
+                  <div className="od-hero-kpi-note">
+                    均分 {lf.avgLeadScore} · 已清洗 {lf.cleanStats.cleaned}/{lf.totalLeadsRaw ?? lf.leadsCaptured} · A级{' '}
+                    {lf.intentLevels.A}
+                  </div>
+                ) : null}
               </button>
 
               <button type="button" className="od-hero-kpi" onClick={() => navigate('/ai-providers')}>
@@ -603,7 +679,9 @@ function OverviewContent() {
                   {m.avgFirstResponse.value}{' '}
                   <small className="od-hero-kpi-subval">· {m.handoffRate.value}</small>
                 </div>
-                <div className="od-hero-kpi-note">{m.avgFirstResponse.note}</div>
+                {m.avgFirstResponse.note && (
+                  <div className="od-hero-kpi-note">{m.avgFirstResponse.note}</div>
+                )}
               </button>
             </div>
           </section>
@@ -620,7 +698,6 @@ function OverviewContent() {
                       ? `「${hs.weakestPillarLabel}」是三力中最需加强项`
                       : '智能服务三力同心环'}
                   </h3>
-                  <p>AI 解决力 · 质检合规力 · 知识覆盖力实时对比</p>
                 </div>
               </div>
               <div className="od-viz-body">
@@ -634,7 +711,6 @@ function OverviewContent() {
                   <h3>
                     {cb?.total ?? 0} 条会话中 {cb?.pendingHandoff ?? 0} 条待人工接管
                   </h3>
-                  <p>按实时处置阶段统计 · 悬停查看占比</p>
                 </div>
                 <button type="button" className="od-text-link" onClick={() => navigate('/inbox')}>
                   工作台 <ArrowUpRight size={13} />
@@ -662,7 +738,6 @@ function OverviewContent() {
               <div className="od-viz-head">
                 <div>
                   <h3>各站点核心服务效能对比</h3>
-                  <p>AI 解决率 · 平均置信度 · 质检准确度分组对比</p>
                 </div>
                 <button type="button" className="od-text-link" onClick={() => navigate('/sites')}>
                   站点管理 <ArrowUpRight size={13} />
@@ -682,10 +757,9 @@ function OverviewContent() {
               <div className="od-viz-head">
                 <div>
                   <h3>
-                    {range === '30d' ? '近 30 天' : '近 7 天'} AI 解决 {trendAiSum} 条 · 人工接管 {trendHuSum} 条 · 留资{' '}
-                    {trendLeadSum} 条
+                    {range === '30d' ? '近 30 天' : '近 7 天'} AI 解决 {trendAiSum} 条 · 留资{' '}
+                    {trendLeadSum} 条 · 聊完未留 {trendUnconvSum} 条
                   </h3>
-                  <p>移动鼠标查看每个时间窗口的会话解决率与留资转化明细</p>
                 </div>
                 <div className="od-inline-legend" style={{ margin: 0 }}>
                   <span className="od-legend-item">
@@ -700,6 +774,15 @@ function OverviewContent() {
                     <i className="od-legend-dot" style={{ background: '#0E9F6E' }} />
                     新增线索
                   </span>
+                  <button
+                    type="button"
+                    className={`od-legend-toggle ${showUnconvTrend ? 'on' : ''}`}
+                    onClick={() => setShowUnconvTrend((v) => !v)}
+                    title="点击显隐「聊完未留资」对比曲线"
+                  >
+                    <i className="od-legend-dot" style={{ background: '#E11D48' }} />
+                    聊完未留资
+                  </button>
                 </div>
               </div>
               <div className="od-viz-body">
@@ -708,6 +791,8 @@ function OverviewContent() {
                   aiSolved={data.trends.aiSolved}
                   humanHandoff={data.trends.humanHandoff}
                   leadsCaptured={data.trends.leadsCaptured || data.trends.labels.map(() => 0)}
+                  unconvertedChats={trendUnconvSeries}
+                  showUnconverted={showUnconvTrend}
                 />
               </div>
             </div>
@@ -718,7 +803,6 @@ function OverviewContent() {
                   <h3>
                     营销留资转化漏斗 · 沉淀 {lf?.leadsCaptured ?? 0} 条线索
                   </h3>
-                  <p>从访客触达、对话交互到线索跟进与高意向分级</p>
                 </div>
                 <button type="button" className="od-text-link" onClick={() => navigate('/leads')}>
                   线索池 <ArrowUpRight size={13} />
@@ -736,6 +820,311 @@ function OverviewContent() {
           </section>
 
           {/* ================================================================
+           * 维度 06B: 「聊完但未留资」流失诊断与 Agent 话术/流程调优工作台
+           * ================================================================ */}
+          {ua && uv && (
+            <section id="od-unconverted-section" className="panel od-viz-card od-unconv-panel">
+              <div className="od-viz-head od-unconv-head">
+                <div>
+                  <div className="od-unconv-title-row">
+                    <h3>
+                      <MessageSquareDashed
+                        size={15}
+                        style={{ verticalAlign: -2.5, marginRight: 6, color: '#E11D48' }}
+                      />
+                      {range === '30d' ? '近 30 天' : '近 7 天'}「聊完但未留资」流失诊断 · 共{' '}
+                      <span className="num">{uv.unconvertedCount}</span> 条
+                      {uv.unconvertedRatePct !== null && (
+                        <span>（有效对话未留资率 {uv.unconvertedRatePct}%）</span>
+                      )}
+                    </h3>
+                    {uv.rateDeltaPct !== null && (
+                      <span
+                        className={`badge num ${uv.rateDeltaPct <= 0 ? 'badge-green' : 'badge-amber'}`}
+                        title="与上一等长周期的有效对话未留资率对比（负值代表流失下降、话术调优见效）"
+                      >
+                        较上周期 {uv.rateDeltaPct > 0 ? `+${uv.rateDeltaPct}` : uv.rateDeltaPct}%
+                      </span>
+                    )}
+                    {ua.activeSiteChatMode === 'service' && (
+                      <span className="badge badge-blue">纯客服模式</span>
+                    )}
+                  </div>
+                </div>
+
+                <div className="od-unconv-controls">
+                  {selectedSiteId === 'all' && (
+                    <div className="seg-tabs" aria-label="未留资统计站点范围">
+                      <button
+                        type="button"
+                        className={`seg-tab ${unconvScope === 'marketing' ? 'on' : ''}`}
+                        onClick={() => setUnconvScope('marketing')}
+                        title="仅统计开启营销留电或双模协同的站点，排除纯售后答疑站点干扰"
+                      >
+                        获客站点 ({ua.marketingSitesCount})
+                      </button>
+                      <button
+                        type="button"
+                        className={`seg-tab ${unconvScope === 'all' ? 'on' : ''}`}
+                        onClick={() => setUnconvScope('all')}
+                      >
+                        全部站点
+                      </button>
+                    </div>
+                  )}
+                  <button
+                    type="button"
+                    className="btn btn-sm btn-soft"
+                    onClick={() => navigate(buildInboxUnconvLink('unconverted'))}
+                  >
+                    回放未留资会话 ({uv.unconvertedCount}) <ArrowUpRight size={13} />
+                  </button>
+                </div>
+              </div>
+
+              <div className="od-viz-body od-unconv-grid">
+                {/* 左栏：会话去向分层、轮次深度与入口触点对比 */}
+                <div className="od-unconv-col">
+                  <div className="od-unconv-kpi-row">
+                    <button
+                      type="button"
+                      className="od-unconv-kpi-box is-highlight"
+                      onClick={() => navigate(buildInboxUnconvLink('unconverted'))}
+                    >
+                      <span className="od-unconv-kpi-label">有效对话未留资率</span>
+                      <strong className="od-unconv-kpi-num num" style={{ color: uv.unconvertedCount > 0 ? '#E11D48' : 'var(--color-ink)' }}>
+                        {uv.unconvertedRatePct !== null ? `${uv.unconvertedRatePct}%` : '--'}
+                      </strong>
+                      <small className="num">
+                        未留 {uv.unconvertedCount} / 有效完结 {uv.engagedCompletedTotal} 场
+                      </small>
+                    </button>
+
+                    <button
+                      type="button"
+                      className="od-unconv-kpi-box"
+                      onClick={() => navigate(buildInboxUnconvLink('unconverted_card_ignored'))}
+                    >
+                      <span className="od-unconv-kpi-label">弹卡未填流失率</span>
+                      <strong className="od-unconv-kpi-num num">
+                        {uv.cardDropRatePct !== null ? `${uv.cardDropRatePct}%` : '--'}
+                      </strong>
+                      <small className="num">
+                        已弹卡 {uv.cardShownCompletedTotal} 场 · 未填 {uv.cardIgnoredTotal} 场
+                      </small>
+                    </button>
+
+                    <button
+                      type="button"
+                      className="od-unconv-kpi-box"
+                      onClick={() => navigate(buildInboxUnconvLink('shallow_bounce'))}
+                    >
+                      <span className="od-unconv-kpi-label">平均流失轮次 / 首轮浅跳</span>
+                      <strong className="od-unconv-kpi-num num">
+                        {uv.avgTurnsUnconverted !== null ? `${uv.avgTurnsUnconverted} 轮` : '--'}
+                      </strong>
+                      <small className="num">
+                        首轮浅跳 {uv.shallowBounceCount} 场 · 进行中 {uv.activeInProgressCount} 场
+                      </small>
+                    </button>
+                  </div>
+
+                  <Stacked100Bar
+                    title={`${range === '30d' ? '30日' : '7日'}会话去向拆解`}
+                    unit="场"
+                    segments={[
+                      {
+                        key: 'converted',
+                        label: '已成功留资',
+                        value: uv.convertedCount,
+                        color: '#0E9F6E',
+                        extra: '对话内提取、留电卡或同访客 2 小时内极速留电',
+                      },
+                      {
+                        key: 'unconverted',
+                        label: '聊完未留资',
+                        value: uv.unconvertedCount,
+                        color: '#E11D48',
+                        extra: '已有效沟通并结束对话，但未沉淀有效联系方式',
+                      },
+                      {
+                        key: 'shallow',
+                        label: '首轮浅层跳出',
+                        value: uv.shallowBounceCount,
+                        color: '#94A3B8',
+                        extra: '仅 1 轮普通发言即离开（可优化开场欢迎语与快捷提问）',
+                      },
+                      {
+                        key: 'active',
+                        label: '沟通进行中',
+                        value: uv.activeInProgressCount,
+                        color: '#3B82F6',
+                        extra: `近 ${ua.idleThresholdMinutes} 分钟内仍在活跃交互，不计入流失`,
+                      },
+                    ]}
+                  />
+
+                  <Stacked100Bar
+                    title="「聊完未留资」流失停留轮次深度"
+                    unit="场"
+                    segments={[
+                      {
+                        key: 't1',
+                        label: '首轮高意向/强弹流失',
+                        value: uv.turnDepth.turn1HighIntent,
+                        color: '#F43F5E',
+                        extra: '首轮问报价或首轮弹卡后立即离开，警惕过早强索手机号',
+                      },
+                      {
+                        key: 't2',
+                        label: '第 2 轮答疑后流失',
+                        value: uv.turnDepth.turn2,
+                        color: '#F97316',
+                        extra: '初步答疑结束未顺势抛出高价值钩子',
+                      },
+                      {
+                        key: 't34',
+                        label: '第 3–4 轮深聊流失',
+                        value: uv.turnDepth.turn3To4,
+                        color: '#7C5CFC',
+                        extra: '已进入方案/细节深聊但临门一脚未转化',
+                      },
+                      {
+                        key: 't5',
+                        label: '≥5 轮久聊未转化',
+                        value: uv.turnDepth.turn5Plus,
+                        color: '#0F62FE',
+                        extra: 'AI 答疑过满或缺少明确专家回电诊断收口',
+                      },
+                    ]}
+                  />
+
+                  <div className="od-entry-compare-grid">
+                    {uv.entryComparison.map((ec) => (
+                      <div key={ec.group} className="od-entry-compare-card">
+                        <div className="od-entry-compare-top">
+                          <span>{ec.label}</span>
+                          <strong className="num">
+                            {ec.unconvertedRatePct !== null ? `未留率 ${ec.unconvertedRatePct}%` : '暂无样本'}
+                          </strong>
+                        </div>
+                        <div className="od-entry-compare-sub num">
+                          未留资 {ec.unconvertedCount} 场 · 已留资 {ec.convertedCount} 场（共 {ec.engagedTotal} 场有效完结）
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+
+                {/* 右栏：四大流失根因诊断处方 & 一键调优 + 近期样本直达 */}
+                <div className="od-unconv-col">
+                  <div className="od-unconv-sec-head">
+                    <span>流失根因拆解与话术 / 流程调优处方</span>
+                    <button
+                      type="button"
+                      className="od-text-link"
+                      onClick={() =>
+                        navigate(
+                          `/prompts${selectedSiteId !== 'all' ? `?siteId=${encodeURIComponent(selectedSiteId)}` : ''}`,
+                        )
+                      }
+                    >
+                      <Sliders size={12} /> 提示词中心
+                    </button>
+                  </div>
+
+                  <div className="od-reason-list">
+                    {uv.reasons.map((r) => (
+                      <div key={r.key} className="od-reason-card">
+                        <div className="od-reason-top">
+                          <div className="od-reason-title">
+                            <i className="od-legend-dot" style={{ background: r.color }} />
+                            <strong>{r.label}</strong>
+                            <span className="num od-reason-count">
+                              {r.count} 条 ({r.sharePct}%)
+                            </span>
+                          </div>
+                          <div className="od-reason-actions">
+                            <button
+                              type="button"
+                              className="btn btn-sm"
+                              style={{ height: 24, padding: '0 8px', fontSize: 11.5 }}
+                              onClick={() => navigate(buildInboxUnconvLink(`unconverted_${r.key}`))}
+                            >
+                              回放 ({r.count})
+                            </button>
+                            <button
+                              type="button"
+                              className="btn btn-sm btn-soft"
+                              style={{ height: 24, padding: '0 8px', fontSize: 11.5 }}
+                              onClick={() => handleOptimizationAction(r)}
+                            >
+                              <Sparkles size={11} /> {r.actionLabel}
+                            </button>
+                          </div>
+                        </div>
+                        <div className="od-rank-track" style={{ height: 5 }}>
+                          <div
+                            className="od-rank-bar"
+                            style={{
+                              width: `${r.count > 0 ? Math.max(6, r.sharePct) : 0}%`,
+                              background: r.color,
+                            }}
+                          />
+                        </div>
+                        <div className="od-reason-desc">{r.prescription}</div>
+                      </div>
+                    ))}
+                  </div>
+
+                  {uv.recentSamples.length > 0 ? (
+                    <div className="od-unconv-samples">
+                      <div className="od-unconv-sec-head" style={{ marginBottom: 6 }}>
+                        <span>近期未留资会话样本</span>
+                      </div>
+                      <div className="od-sample-list">
+                        {uv.recentSamples.slice(0, 3).map((smp) => (
+                          <button
+                            key={smp.id}
+                            type="button"
+                            className="od-sample-item"
+                            onClick={() => navigate(buildInboxUnconvLink('unconverted', smp.id))}
+                          >
+                            <div className="od-sample-top">
+                              <span className="od-sample-who">
+                                <i className="dot" style={{ background: smp.siteColor, marginRight: 0 }} />
+                                <strong>{smp.siteShortName}</strong>
+                                <span>·</span>
+                                <span>{smp.visitorName}</span>
+                              </span>
+                              <span className="od-sample-badges num">
+                                <span className="badge badge-gray">{smp.visitorTurnCount} 轮</span>
+                                <span className={`badge ${smp.leadCardShownCount > 0 ? 'badge-amber' : 'badge-purple'}`}>
+                                  {smp.leadCardShownCount > 0 ? `弹卡 ${smp.leadCardShownCount} 次` : '未弹卡'}
+                                </span>
+                                <span className="badge badge-red">{smp.reasonLabel}</span>
+                              </span>
+                            </div>
+                            <div className="od-sample-msg">
+                              <span>末轮提问：{smp.lastVisitorMessage || smp.summary || '点击查看完整对话'}</span>
+                              <em className="num">{formatCompactTime(smp.updatedAt)}</em>
+                            </div>
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="od-unconv-clean-banner">
+                      <AlertCircle size={14} />
+                      <span>当前时间窗口内暂无「聊完未留资」流失样本，可在「嵌入沙盒」发起多轮测试体验完整诊断链路。</span>
+                    </div>
+                  )}
+                </div>
+              </div>
+            </section>
+          )}
+
+          {/* ================================================================
            * 维度 07 / 08: AI 质检五维雷达图 + 意图/关键词/知识缺口三合一榜单
            * ================================================================ */}
           <section className="grid-2">
@@ -745,7 +1134,6 @@ function OverviewContent() {
                   <h3>
                     AI 质检五维能力雷达 · 已评估 {qr?.totalEvaluations ?? 0} 条会话
                   </h3>
-                  <p>蓝色实线为当前表现，橙色虚线为 80 分运营基线</p>
                 </div>
                 <button type="button" className="od-text-link" onClick={() => navigate('/analytics')}>
                   质检中心 <ArrowUpRight size={13} />
@@ -782,7 +1170,6 @@ function OverviewContent() {
               <div className="od-viz-head">
                 <div>
                   <h3>访客意图 · 核心词命中 · 知识缺口排行</h3>
-                  <p>切换维度定位高频业务诉求与未覆盖盲区</p>
                 </div>
                 <div className="seg-tabs">
                   <button
@@ -828,19 +1215,16 @@ function OverviewContent() {
               <div className="od-viz-head">
                 <div>
                   <h3>{waffleHeading}</h3>
-                  <p>
-                    关键词 FAQ 覆盖 {kr?.keywordCovered ?? 0}/{kr?.keywordTotal ?? 0} · 知识源已同步{' '}
-                    {kr?.syncedKbSources ?? 0}/{kr?.totalKbSources ?? 0} · 向量化{' '}
-                    {kr?.embeddedChunks ?? 0}/{kr?.totalChunks ?? 0} 切片
-                  </p>
                 </div>
                 <div style={{ display: 'flex', gap: 10 }}>
                   <button type="button" className="od-text-link" onClick={() => navigate('/knowledge')}>
                     <BookOpen size={13} /> 知识库
                   </button>
-                  <button type="button" className="od-text-link" onClick={() => navigate('/faqs')}>
-                    FAQ 中心
-                  </button>
+                  {!hideFaqTab && (
+                    <button type="button" className="od-text-link" onClick={() => navigate('/faqs')}>
+                      FAQ 中心
+                    </button>
+                  )}
                 </div>
               </div>
               <div className="od-viz-body" style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
@@ -896,10 +1280,6 @@ function OverviewContent() {
                   <h3>
                     AI 能力中台 · {ac?.configuredRoutes ?? 0}/{ac?.totalRoutes ?? 8} 个场景已配置模型路由
                   </h3>
-                  <p>
-                    {range === '30d' ? '30日' : '7日'}调用 {ac?.usageSummary.totalCalls ?? 0} 次 · Token{' '}
-                    {(ac?.usageSummary.totalTokens ?? 0).toLocaleString()} · 竖虚线为 1500ms 延迟参考线
-                  </p>
                 </div>
                 <button type="button" className="od-text-link" onClick={() => navigate('/ai-providers')}>
                   <Cpu size={13} /> 模型配置
@@ -948,7 +1328,6 @@ function OverviewContent() {
               <div className="od-viz-head">
                 <div>
                   <h3>近 7 日 × 6 时段消息与会话活跃热力矩阵</h3>
-                  <p>基于 Asia/Shanghai 时区统计每 4 小时交互密度，辅助坐席排班与高峰预警</p>
                 </div>
                 <span className="badge badge-blue">
                   <Activity size={12} /> 实时热度
@@ -969,10 +1348,13 @@ function OverviewContent() {
               <div className="od-viz-head">
                 <div>
                   <h3>运维发布与审计脉搏</h3>
-                  <p>前端热发版槽位、授权设备与最新关键操作审计</p>
                 </div>
-                <button type="button" className="od-text-link" onClick={() => navigate('/cli')}>
-                  <Terminal size={13} /> CLI 发布
+                <button
+                  type="button"
+                  className="od-text-link"
+                  onClick={() => navigate(isAgent ? '/users' : '/cli')}
+                >
+                  <Terminal size={13} /> {isAgent ? '系统运维' : 'CLI 发布'}
                 </button>
               </div>
               <div className="od-viz-body" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
@@ -1050,7 +1432,7 @@ function OverviewContent() {
                   <th>站点名称 / 模式</th>
                   <th>主域名与 Site Key</th>
                   <th>会话 / 待接管</th>
-                  <th>留资线索</th>
+                  <th>留资 / 聊完未留</th>
                   <th>AI 解决率</th>
                   <th>综合分</th>
                   <th>状态</th>
@@ -1083,7 +1465,29 @@ function OverviewContent() {
                         )}
                       </td>
                       <td className="num">
-                        <strong>{s.leadsCount ?? 0}</strong> 条
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                          <span>
+                            <strong>{s.leadsCount ?? 0}</strong> 留资
+                          </span>
+                          {(s.unconvertedCount ?? 0) > 0 ? (
+                            <button
+                              type="button"
+                              className="badge badge-amber"
+                              style={{ border: 'none', cursor: 'pointer' }}
+                              title="点击查看该站点「聊完但未留资」会话明细"
+                              onClick={() => navigateWithSite('/inbox?leadFilter=unconverted', s.id)}
+                            >
+                              {s.unconvertedCount} 未留
+                            </button>
+                          ) : (
+                            <span style={{ color: 'var(--color-faint)', fontSize: 11.5 }}>0 未留</span>
+                          )}
+                        </div>
+                        {s.convConversionRatePct !== null && s.convConversionRatePct !== undefined && (
+                          <div style={{ fontSize: 11, color: 'var(--color-sub)', marginTop: 2 }}>
+                            有效对话转化 {s.convConversionRatePct}%
+                          </div>
+                        )}
                       </td>
                       <td className="num">
                         {s.hasConversations === false ? (

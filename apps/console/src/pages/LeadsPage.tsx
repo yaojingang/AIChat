@@ -728,7 +728,6 @@ export function LeadsPage() {
             <span className="badge badge-amber">优先</span>
           </div>
           <div className="metric-val num">{summary.newCount}</div>
-          <div className="metric-foot">黄金 5 分钟内优先回访</div>
         </button>
 
         <button
@@ -745,7 +744,6 @@ export function LeadsPage() {
             <span className="badge badge-green">AI 评级</span>
           </div>
           <div className="metric-val num">{summary.highIntentCount ?? 0}</div>
-          <div className="metric-foot">明确询价/私有化/紧急诉求</div>
         </button>
 
         <button
@@ -766,7 +764,7 @@ export function LeadsPage() {
             </span>
           </div>
           <div className="metric-val num">{summary.cleanedCount ?? 0}</div>
-          <div className="metric-foot">待清洗队列 {summary.pendingCleanCount ?? 0} 条</div>
+          <div className="metric-foot">待清洗 {summary.pendingCleanCount ?? 0} 条</div>
         </button>
 
         <button
@@ -785,7 +783,6 @@ export function LeadsPage() {
           <div className="metric-val num">
             {(summary.needsReviewCount ?? 0) + (summary.invalidCount ?? 0)}
           </div>
-          <div className="metric-foot">自动识别测试号与残缺表单</div>
         </button>
       </section>
 
@@ -1480,7 +1477,6 @@ export function LeadsPage() {
                       <span className="lead-section-title">
                         <UserRound size={14} style={{ color: 'var(--color-brand)' }} /> 基础画像与联系方式
                       </span>
-                      <span className="lead-section-hint">修改后点击底部「保存修改」同步入库</span>
                     </div>
                     <div className="grid-3" style={{ gap: 12 }}>
                       <div>
@@ -1693,7 +1689,6 @@ export function LeadsPage() {
                     <div className="lead-section-block">
                       <div className="lead-section-head">
                         <span className="lead-section-title">站点自定义业务字段</span>
-                        <span className="lead-section-hint">{customFieldKeys.length} 项扩展属性</span>
                       </div>
                       <div className="grid-2" style={{ gap: 12 }}>
                         {customFieldKeys.map((key) => {
@@ -2013,7 +2008,7 @@ export function LeadsPage() {
               <div>
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 5 }}>
                   <label className="field-label" style={{ marginBottom: 0 }}>
-                    粘贴任意客户聊天记录、表单原文或名片文本（AI 自动清洗抽字段）
+                    粘贴客户聊天记录、表单或名片文本
                   </label>
                   <button
                     type="button"
@@ -2152,10 +2147,8 @@ export function LeadsPage() {
               </button>
             </div>
             <div className="panel-body" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-              <div style={{ fontSize: 13, color: 'var(--color-sub)', lineHeight: 1.6 }}>
-                任何官网表单、小程序、落地页或第三方 AI Agent 均可直接调用开放入库接口{' '}
-                <code>POST /api/v1/leads/ingest</code>。只需传入 <code>siteKey</code> 与原始表单字段或自由文本{' '}
-                <code>rawText</code>，后台会自动完成<strong>手机号/微信规范化、同微补全、多字段提取、站点自定义字段映射与去重合并</strong>。
+              <div style={{ fontSize: 12.5, color: 'var(--color-sub)' }}>
+                开放入库接口：<code>POST /api/v1/leads/ingest</code>（传入 <code>siteKey</code> 与表单字段或 <code>rawText</code>）
               </div>
               <pre
                 style={{

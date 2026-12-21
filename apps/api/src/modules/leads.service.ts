@@ -453,13 +453,33 @@ export class LeadsService {
     }
 
     const leadId = String(leadRow.id);
+    let effectiveConvId = params.conversationId || (leadRow.conversation_id ? String(leadRow.conversation_id) : null);
 
-    if (params.conversationId) {
+    // 若独立页极速留电条 / 快捷按钮仅带了 visitorId 未传 conversationId，自动关联并回写该访客同站点近 2 小时最近会话
+    if (!effectiveConvId && params.visitorId) {
+      const recentConvRes = await this.db.pool.query(
+        `SELECT id FROM conversations
+         WHERE tenant_id = $1 AND site_id = $2 AND visitor_id = $3
+           AND updated_at >= NOW() - INTERVAL '2 hours'
+         ORDER BY updated_at DESC
+         LIMIT 1`,
+        [DEFAULT_TENANT_ID, params.siteId, params.visitorId],
+      );
+      if (recentConvRes.rows[0]?.id) {
+        effectiveConvId = String(recentConvRes.rows[0].id);
+        await this.db.pool.query(
+          `UPDATE leads SET conversation_id = COALESCE(conversation_id, $1) WHERE id = $2 AND tenant_id = $3`,
+          [effectiveConvId, leadId, DEFAULT_TENANT_ID],
+        );
+      }
+    }
+
+    if (effectiveConvId) {
       await this.db.pool.query(
         `UPDATE conversations
          SET lead_captured = TRUE, sentiment = '高意向', updated_at = NOW()
          WHERE id = $1 AND tenant_id = $2`,
-        [params.conversationId, DEFAULT_TENANT_ID],
+        [effectiveConvId, DEFAULT_TENANT_ID],
       );
     }
 

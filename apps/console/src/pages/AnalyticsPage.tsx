@@ -78,7 +78,7 @@ export function AnalyticsPage() {
       }),
     onSuccess: (res) => {
       setActiveJobId(res.job.id);
-      showToast('已根据该知识缺口触发 AI 生成 FAQ 草稿（已自动绑定所属站点，请在知识管理 -> FAQ 审核池查看）');
+      showToast('已根据该知识缺口触发 AI 生成 FAQ 草稿（已自动绑定所属站点，请在「知识中心 → 问答候选挖掘」查看）');
     },
   });
 
@@ -113,33 +113,32 @@ export function AnalyticsPage() {
 
       <div className="kpi-grid">
         <div className="kpi-card">
-          <div className="kpi-label">已质检会话数</div>
+          <div className="kpi-label">
+            <span>已质检会话数</span>
+            <span className="badge badge-blue num">解决率 {s?.resolutionRatePct ?? 0}%</span>
+          </div>
           <div className="kpi-value num">{s?.totalEvaluations ?? 0}</div>
-          <div className="kpi-sub">解决率 {s?.resolutionRatePct ?? 0}%</div>
         </div>
         <div className="kpi-card">
           <div className="kpi-label">平均回答准确度</div>
           <div className="kpi-value num">{s?.avgAccuracy ?? 0}</div>
-          <div className="kpi-sub">基于 AI 自动质检模型评估</div>
         </div>
         <div className="kpi-card">
           <div className="kpi-label">服务语气 / 合规分</div>
           <div className="kpi-value num">
             {s?.avgTone ?? 0} / {s?.avgCompliance ?? 0}
           </div>
-          <div className="kpi-sub">Supervisor 护栏与礼貌度</div>
         </div>
         <div className="kpi-card">
           <div className="kpi-label">识别知识缺口</div>
           <div className="kpi-value num">{s?.gapCount ?? 0}</div>
-          <div className="kpi-sub">可直接一键转 FAQ 草稿</div>
         </div>
       </div>
 
       <div className="grid-2" style={{ marginTop: 16 }}>
         <section className="panel">
           <div className="panel-head">
-            <h2><AlertTriangle size={15} style={{ verticalAlign: -2, marginRight: 6 }} />知识缺口榜单（自动聚类）</h2>
+            <h2><AlertTriangle size={15} style={{ verticalAlign: -2, marginRight: 6 }} />知识缺口榜单</h2>
           </div>
           <table className="data-table">
             <thead>

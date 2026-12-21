@@ -101,6 +101,103 @@ export interface HealthStatus {
 
 export type ScopeMode = 'effective' | 'exclusive' | 'global';
 
+export type UnconvertedReasonKey =
+  | 'objection'
+  | 'gap_or_handoff'
+  | 'card_ignored'
+  | 'no_invite';
+
+export type ConversationLeadFilter =
+  | 'all'
+  | 'captured'
+  | 'unconverted'
+  | 'unconverted_objection'
+  | 'unconverted_gap_handoff'
+  | 'unconverted_card_ignored'
+  | 'unconverted_no_invite'
+  | 'shallow_bounce'
+  | 'active_chat';
+
+export interface UnconvertedRootCauseItem {
+  key: UnconvertedReasonKey;
+  label: string;
+  shortLabel: string;
+  color: string;
+  count: number;
+  sharePct: number;
+  prescription: string;
+  actionLabel: string;
+  actionTarget:
+    | 'prompts_objection'
+    | 'analytics_or_flow'
+    | 'prompts_lead_guide'
+    | 'prompts_timing';
+}
+
+export interface UnconvertedSampleItem {
+  id: string;
+  siteId: string;
+  siteName: string;
+  siteShortName: string;
+  siteColor: string;
+  chatMode: 'service' | 'marketing' | 'hybrid';
+  visitorName: string;
+  visitorTurnCount: number;
+  leadCardShownCount: number;
+  leadCardFirstTurn: number | null;
+  reasonKey: UnconvertedReasonKey;
+  reasonLabel: string;
+  entryChannel: string;
+  lastVisitorMessage: string;
+  summary: string;
+  updatedAt: string;
+}
+
+export interface UnconvertedScopeView {
+  totalConversations: number;
+  convertedCount: number;
+  unconvertedCount: number;
+  shallowBounceCount: number;
+  activeInProgressCount: number;
+  engagedCompletedTotal: number;
+  unconvertedRatePct: number | null;
+  conversionRatePct: number | null;
+  prevUnconvertedRatePct: number | null;
+  rateDeltaPct: number | null;
+  cardShownCompletedTotal: number;
+  cardIgnoredTotal: number;
+  cardDropRatePct: number | null;
+  shallowBounceRatePct: number | null;
+  avgTurnsUnconverted: number | null;
+  turnDepth: {
+    turn1HighIntent: number;
+    turn2: number;
+    turn3To4: number;
+    turn5Plus: number;
+  };
+  entryComparison: Array<{
+    group: 'embedded' | 'standalone';
+    label: string;
+    engagedTotal: number;
+    unconvertedCount: number;
+    convertedCount: number;
+    unconvertedRatePct: number | null;
+  }>;
+  reasons: UnconvertedRootCauseItem[];
+  recentSamples: UnconvertedSampleItem[];
+}
+
+export interface UnconvertedAnalyticsPayload {
+  range: string;
+  idleThresholdMinutes: number;
+  defaultScope: 'marketing' | 'all';
+  activeSiteChatMode: 'service' | 'marketing' | 'hybrid' | null;
+  marketingSitesCount: number;
+  serviceSitesCount: number;
+  marketing: UnconvertedScopeView;
+  all: UnconvertedScopeView;
+}
+
 export interface OverviewResponse {
   activeSiteId?: string | null;
   activeSiteName?: string | null;
@@ -123,6 +220,7 @@ export interface OverviewResponse {
     totalUsers?: number;
     totalLeads?: number;
     newLeads?: number;
+    unconvertedChats?: number;
     knowledgeGaps?: number;
     tokens7d?: number;
     totalKeywords?: number;
@@ -312,7 +410,11 @@ export interface OverviewResponse {
     aiSolved: number[];
     humanHandoff: number[];
     leadsCaptured?: number[];
+    unconvertedChats?: number[];
+    unconvertedChatsMarketing?: number[];
+    unconvertedChatsAll?: number[];
   };
+  unconvertedAnalytics?: UnconvertedAnalyticsPayload;
   sites: Array<{
     id: string;
     name: string;
@@ -331,6 +433,9 @@ export interface OverviewResponse {
     avgConfidencePct?: number | null;
     qaAccuracy?: number | null;
     leadsCount?: number;
+    convertedConvCount?: number;
+    unconvertedCount?: number;
+    convConversionRatePct?: number | null;
     faqCount?: number;
     knowledgeCount?: number;
     healthScore?: number | null;
@@ -571,6 +676,7 @@ export interface ConversationSummary {
   siteName: string;
   siteShortName: string;
   siteColor: string;
+  siteChatMode?: ChatMode | string;
   status: 'ai_active' | 'handoff_pending' | 'human_active' | 'resolved';
   assigneeAgentId: string | null;
   confidence: number;
@@ -580,6 +686,16 @@ export interface ConversationSummary {
   visitorEmail: string;
   hmacVerified: boolean;
   leadCaptured?: boolean;
+  convLeadState?: 'converted' | 'unconverted' | 'shallow_bounce' | 'active_chat' | string;
+  unconvertedReason?: UnconvertedReasonKey | null;
+  unconvertedReasonLabel?: string | null;
+  visitorTurnCount?: number;
+  aiTurnCount?: number;
+  leadCardShownCount?: number;
+  leadCardFirstTurn?: number | null;
+  highIntentHit?: boolean;
+  leadObjectionHit?: boolean;
+  lastVisitorMessage?: string;
   entryChannel?: ChatEntryChannel | string;
   visitCount?: number;
   plan: string;
@@ -587,6 +703,11 @@ export interface ConversationSummary {
   currentUrl: string;
   lastMessage: string;
   updatedAt: string;
+}
+
+export interface ConversationsListResponse {
+  items: ConversationSummary[];
+  leadFilterCounts?: Record<ConversationLeadFilter, number>;
 }
 
 export interface VisitorHistoryItem {
@@ -704,6 +825,7 @@ export interface ConversationMessage {
   toolCalls: Array<{ name: string; args: string; result: string; status?: string }>;
   confidence: number | null;
   internalNote: boolean;
+  leadCardShown?: boolean;
   createdAt: string;
 }
 
@@ -724,6 +846,19 @@ export interface ConversationQaInfo {
 
 export interface ConversationDetail extends ConversationSummary {
   visitorUid?: string | null;
+  unconvertedDiagnosis?: {
+    key: UnconvertedReasonKey;
+    label: string;
+    shortLabel: string;
+    color: string;
+    prescription: string;
+    actionLabel: string;
+    actionTarget:
+      | 'prompts_objection'
+      | 'analytics_or_flow'
+      | 'prompts_lead_guide'
+      | 'prompts_timing';
+  } | null;
   lead?: {
     id: string;
     phone: string;

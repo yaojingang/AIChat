@@ -39,6 +39,11 @@ import {
   sanitizeSafeHttpUrl,
 } from '../lib/chat-page-config.js';
 import { ChatPageService } from './chat-page.service.js';
+import {
+  detectHighIntentInText,
+  detectLeadObjectionInText,
+  sanitizeLastVisitorPreview,
+} from '../lib/unconverted-analytics.js';
 
 function formatSlaPhrase(slaText: string): string {
   const clean = String(slaText || '10 分钟内专属专家回电').trim();
@@ -457,6 +462,21 @@ export class WidgetController {
       [conversationId, d.message],
     );
 
+    const isHighIntentNow = detectHighIntentInText(d.message, marketingConfig.highIntentKeywords);
+    const isObjectionNow = detectLeadObjectionInText(d.message);
+    const cleanVisitorPreview = sanitizeLastVisitorPreview(d.message);
+
+    await this.db.pool.query(
+      `UPDATE conversations
+       SET visitor_turn_count = visitor_turn_count + 1,
+           high_intent_hit = (high_intent_hit OR $1),
+           lead_objection_hit = (lead_objection_hit OR $2),
+           last_visitor_message = $3,
+           updated_at = NOW()
+       WHERE id = $4`,
+      [isHighIntentNow, isObjectionNow, cleanVisitorPreview, conversationId],
+    );
+
     // Immediate automatic lead detection from visitor text + async AI structured cleaning
     const leadCapturedBeforeTurn = leadCaptured;
     const detected = detectLeadInText(d.message);
@@ -568,10 +588,16 @@ export class WidgetController {
     conversationId: string,
     aiResult: AiReplyResult,
     alreadyLeadCaptured: boolean,
+    turnCount = 1,
   ) {
+    const finalLeadCaptured = Boolean(alreadyLeadCaptured || aiResult.detectedLead);
+    const effectiveShowLeadCard = Boolean(aiResult.showLeadCard && !finalLeadCaptured);
+
     const msgRes = await this.db.pool.query(
-      `INSERT INTO messages (conversation_id, sender_type, content, citations_json, tool_calls_json, confidence)
-       VALUES ($1, 'ai', $2, $3::jsonb, $4::jsonb, $5)
+      `INSERT INTO messages (
+         conversation_id, sender_type, content, citations_json, tool_calls_json, confidence, lead_card_shown
+       )
+       VALUES ($1, 'ai', $2, $3::jsonb, $4::jsonb, $5, $6)
        RETURNING id`,
       [
         conversationId,
@@ -579,6 +605,7 @@ export class WidgetController {
         JSON.stringify(aiResult.citations || []),
         JSON.stringify(aiResult.toolCalls || []),
         aiResult.confidence,
+        effectiveShowLeadCard,
       ],
     );
     const messageId = String(msgRes.rows[0].id);
@@ -593,18 +620,30 @@ export class WidgetController {
       );
     }
 
-    const finalLeadCaptured = Boolean(alreadyLeadCaptured || aiResult.detectedLead);
     await this.db.pool.query(
       `UPDATE conversations
-       SET status = $1, ai_confidence_avg = $2, sentiment = $3, summary = $4,
-           lead_captured = (lead_captured OR $5), updated_at = NOW()
-       WHERE id = $6`,
+       SET status = $1,
+           ai_confidence_avg = $2,
+           sentiment = $3,
+           summary = $4,
+           lead_captured = (lead_captured OR $5),
+           ai_turn_count = ai_turn_count + 1,
+           lead_card_shown_count = lead_card_shown_count + $6,
+           lead_card_first_turn = CASE
+             WHEN $7::boolean AND lead_card_first_turn IS NULL THEN $8
+             ELSE lead_card_first_turn
+           END,
+           updated_at = NOW()
+       WHERE id = $9`,
       [
         nextStatus,
         aiResult.confidence,
         aiResult.sentiment,
         aiResult.summary,
         finalLeadCaptured,
+        effectiveShowLeadCard ? 1 : 0,
+        effectiveShowLeadCard,
+        Math.max(1, turnCount),
         conversationId,
       ],
     );
@@ -615,7 +654,7 @@ export class WidgetController {
       leadCaptured: finalLeadCaptured,
     });
 
-    return { messageId, nextStatus, finalLeadCaptured };
+    return { messageId, nextStatus, finalLeadCaptured, effectiveShowLeadCard };
   }
 
   @Get('bootstrap')
@@ -779,6 +818,7 @@ export class WidgetController {
       session.conversationId,
       aiResult,
       session.leadCaptured,
+      session.turnCount,
     );
 
     const isAdminPreview = hasAdminBackstageAuth(req);
@@ -912,6 +952,7 @@ export class WidgetController {
         session.conversationId,
         fallback,
         session.leadCaptured,
+        session.turnCount,
       );
       writeEvent('done', {
         ...fallback,
@@ -1000,6 +1041,7 @@ export class WidgetController {
       session.conversationId,
       finalAi,
       session.leadCaptured,
+      session.turnCount,
     );
 
     const isAdminPreview = hasAdminBackstageAuth(req);

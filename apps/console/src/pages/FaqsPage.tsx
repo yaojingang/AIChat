@@ -481,7 +481,6 @@ export function FaqsPage() {
             <span className="badge badge-blue">含草稿与已发布</span>
           </div>
           <div className="metric-val num">{summary?.total ?? 0}</div>
-          <div className="metric-foot">所有文档均支持版本演进与 MinIO 归档</div>
         </div>
         <div className="metric-card">
           <div className="metric-top">
@@ -489,7 +488,6 @@ export function FaqsPage() {
             <span className="badge badge-green">SEO / GEO 就绪</span>
           </div>
           <div className="metric-val num">{summary?.publicPages ?? 0}</div>
-          <div className="metric-foot">直出 SSR HTML + FAQPage JSON-LD + Sitemap</div>
         </div>
         <div className="metric-card">
           <div className="metric-top">
@@ -499,7 +497,6 @@ export function FaqsPage() {
             </span>
           </div>
           <div className="metric-val num">{summary?.pendingReview ?? 0}</div>
-          <div className="metric-foot">低置信度或开启人工审核时的变更队列</div>
         </div>
         <div className="metric-card">
           <div className="metric-top">
@@ -509,7 +506,6 @@ export function FaqsPage() {
           <div className="metric-val num">
             {summary?.totalViews ?? 0} <span style={{ fontSize: 13, color: 'var(--color-faint)' }}>/ {summary?.totalQuestionHits ?? 0} 次提问</span>
           </div>
-          <div className="metric-foot">已自动同步反哺至 Hybrid RAG 知识库</div>
         </div>
       </div>
 
@@ -838,7 +834,6 @@ export function FaqsPage() {
         <section className="panel">
           <div className="panel-head">
             <h2>AI 查重与新增/完善决策审计日志</h2>
-            <span className="badge badge-blue">全流程可解释追溯</span>
           </div>
           <table className="data-table">
             <thead>
@@ -1161,7 +1156,7 @@ export function FaqsPage() {
                     <input className="input" value={editQuestion} onChange={(e) => setEditQuestion(e.target.value)} />
                   </div>
                   <div>
-                    <label className="field-label">一句话直答摘要（用于 SEO Meta Description 与 GEO 首段直答）</label>
+                    <label className="field-label">直答摘要</label>
                     <textarea
                       className="textarea"
                       rows={2}
@@ -1175,7 +1170,7 @@ export function FaqsPage() {
                       <input className="input" value={editCategory} onChange={(e) => setEditCategory(e.target.value)} />
                     </div>
                     <div>
-                      <label className="field-label">可见权限（仅公开权限可生成外网页面）</label>
+                      <label className="field-label">可见权限</label>
                       <select
                         className="select"
                         value={editAudience}
@@ -1362,10 +1357,7 @@ export function FaqsPage() {
               {settingsTab === 'module' ? (
                 <>
                   <label style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', cursor: 'pointer' }}>
-                    <div>
-                      <div style={{ fontWeight: 600 }}>开启 FAQ 功能模块（平台总开关）</div>
-                      <div style={{ fontSize: 11.5, color: 'var(--color-sub)' }}>关闭后暂停所有站点对话自动沉淀与公开页访问，历史数据安全保留</div>
-                    </div>
+                    <span style={{ fontWeight: 600 }}>开启 FAQ 功能模块（平台总开关）</span>
                     <input
                       type="checkbox"
                       checked={policyForm.moduleEnabled}
@@ -1374,10 +1366,7 @@ export function FaqsPage() {
                   </label>
 
                   <label style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', cursor: 'pointer' }}>
-                    <div>
-                      <div style={{ fontWeight: 600 }}>关闭模块时隐藏侧边栏「FAQ 中心」与「帮助中心」</div>
-                      <div style={{ fontSize: 11.5, color: 'var(--color-sub)' }}>隐藏后仍可在「站点接入 → FAQ 前台与域名」一键重新启用</div>
-                    </div>
+                    <span style={{ fontWeight: 600 }}>关闭模块时隐藏「FAQ 中心」页签</span>
                     <input
                       type="checkbox"
                       checked={policyForm.hideMenuWhenDisabled}
@@ -1386,10 +1375,7 @@ export function FaqsPage() {
                   </label>
 
                   <label style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', cursor: 'pointer' }}>
-                    <div>
-                      <div style={{ fontWeight: 600 }}>全局开放前台公开 FAQ 帮助页面</div>
-                      <div style={{ fontSize: 11.5, color: 'var(--color-sub)' }}>关闭后仅保留后台知识沉淀，不对外展示任何公开 FAQ 页面（各站点也可在「站点接入」单独开关）</div>
-                    </div>
+                    <span style={{ fontWeight: 600 }}>全局开放前台公开 FAQ 帮助页面</span>
                     <input
                       type="checkbox"
                       checked={policyForm.publicPortalEnabled}
@@ -1398,10 +1384,7 @@ export function FaqsPage() {
                   </label>
 
                   <label style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', cursor: 'pointer' }}>
-                    <div>
-                      <div style={{ fontWeight: 600 }}>开放跨站聚合总入口（/faq）</div>
-                      <div style={{ fontSize: 11.5, color: 'var(--color-sub)' }}>多品牌/多客户独立站场景建议关闭，仅通过各站独立域名或单站路径访问</div>
-                    </div>
+                    <span style={{ fontWeight: 600 }}>开放跨站聚合总入口（/faq）</span>
                     <input
                       type="checkbox"
                       checked={policyForm.globalHubEnabled}
@@ -1495,10 +1478,7 @@ export function FaqsPage() {
               ) : (
                 <>
                   <label style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', cursor: 'pointer' }}>
-                    <div>
-                      <div style={{ fontWeight: 600 }}>会话标记“已解决”时自动触发分析</div>
-                      <div style={{ fontSize: 11.5, color: 'var(--color-sub)' }}>后台异步判重并新增或完善 FAQ，不阻塞坐席操作</div>
-                    </div>
+                    <span style={{ fontWeight: 600 }}>会话标记“已解决”时自动触发分析</span>
                     <input
                       type="checkbox"
                       checked={policyForm.autoTriggerOnResolve}
@@ -1507,10 +1487,7 @@ export function FaqsPage() {
                   </label>
 
                   <label style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', cursor: 'pointer' }}>
-                    <div>
-                      <div style={{ fontWeight: 600 }}>高置信度自动发布公开 FAQ 页面</div>
-                      <div style={{ fontSize: 11.5, color: 'var(--color-sub)' }}>关闭后，所有 AI 新增/完善均先进入待审核队列</div>
-                    </div>
+                    <span style={{ fontWeight: 600 }}>高置信度自动发布公开 FAQ 页面</span>
                     <input
                       type="checkbox"
                       checked={policyForm.autoPublishEnabled}
@@ -1519,10 +1496,7 @@ export function FaqsPage() {
                   </label>
 
                   <label style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', cursor: 'pointer' }}>
-                    <div>
-                      <div style={{ fontWeight: 600 }}>已有 FAQ 增量完善强制人工审核</div>
-                      <div style={{ fontSize: 11.5, color: 'var(--color-sub)' }}>开启后，完善提案先以 Diff 对比呈现，采纳后再上线</div>
-                    </div>
+                    <span style={{ fontWeight: 600 }}>已有 FAQ 增量完善强制人工审核</span>
                     <input
                       type="checkbox"
                       checked={policyForm.requireReviewForUpdates}
@@ -1531,10 +1505,7 @@ export function FaqsPage() {
                   </label>
 
                   <label style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', cursor: 'pointer' }}>
-                    <div>
-                      <div style={{ fontWeight: 600 }}>发布后自动回写同步到知识库</div>
-                      <div style={{ fontSize: 11.5, color: 'var(--color-sub)' }}>形成「对话 → FAQ → 知识库 → 更精准客服」自进化闭环</div>
-                    </div>
+                    <span style={{ fontWeight: 600 }}>发布后自动回写同步到知识库</span>
                     <input
                       type="checkbox"
                       checked={policyForm.syncToKnowledgeBase}
@@ -1658,7 +1629,7 @@ export function FaqsPage() {
                 </div>
               </div>
               <div>
-                <label className="field-label">一句话直答摘要（可选，留空自动提取）</label>
+                <label className="field-label">直答摘要（选填）</label>
                 <input
                   className="input"
                   value={newSummary}

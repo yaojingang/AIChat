@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   AlertTriangle,
@@ -9,7 +9,6 @@ import {
   Copy,
   Globe,
   History,
-  KeyRound,
   Layers,
   MonitorSmartphone,
   PhoneCall,
@@ -63,7 +62,8 @@ type FocusedPromptField =
 
 export function PromptsPage() {
   const queryClient = useQueryClient();
-  const { sites, selectedSiteId, refreshSites } = useSiteContext();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const { sites, selectedSiteId, setSelectedSiteId, refreshSites } = useSiteContext();
 
   const [scopeMode, setScopeMode] = useState<ScopeMode>('effective');
   const [catFilter, setCatFilter] = useState<'all' | PromptCategory>('all');
@@ -95,7 +95,11 @@ export function PromptsPage() {
   const [changeNote, setChangeNote] = useState('');
   const [boundSiteIdsDraft, setBoundSiteIdsDraft] = useState<string[]>([]);
   const [focusedField, setFocusedField] = useState<FocusedPromptField>('leadGuidePrompt');
+  const [highlightSection, setHighlightSection] = useState<string | null>(null);
+  const [carriedSampleBanner, setCarriedSampleBanner] = useState<string>('');
   const fieldRefs = useRef<Partial<Record<FocusedPromptField, HTMLTextAreaElement | null>>>({});
+  const leadTimingRef = useRef<HTMLSelectElement | null>(null);
+  const appliedDeepLinkRef = useRef<string>('');
 
   // Create modal
   const [showCreate, setShowCreate] = useState(false);
@@ -194,6 +198,63 @@ export function PromptsPage() {
   useEffect(() => {
     setTestResult(null);
   }, [activePrompt?.id]);
+
+  useEffect(() => {
+    if (!prompts.length) return;
+    const paramFocus = searchParams.get('focus') || '';
+    const paramSiteId = searchParams.get('siteId') || '';
+    const paramSample = searchParams.get('sampleMsg') || '';
+    const paramTurn = Number(searchParams.get('turn') || '0');
+    const sig = `${paramSiteId}|${paramFocus}|${paramSample}|${paramTurn}`;
+    if (!paramFocus && !paramSiteId && !paramSample) return;
+    if (appliedDeepLinkRef.current === sig) return;
+    appliedDeepLinkRef.current = sig;
+
+    if (paramSiteId && sites.some((s) => s.id === paramSiteId)) {
+      if (selectedSiteId !== paramSiteId) {
+        setSelectedSiteId(paramSiteId);
+      }
+      setTestSiteId(paramSiteId);
+      const targetSite = sites.find((s) => s.id === paramSiteId);
+      const matchedPrompt =
+        (targetSite?.promptId && prompts.find((p) => p.id === targetSite.promptId)) ||
+        prompts.find((p) => (p.boundSiteIds || []).includes(paramSiteId)) ||
+        prompts.find((p) => p.siteIds.includes(paramSiteId) && p.enabled) ||
+        prompts.find((p) => p.isDefault && p.enabled) ||
+        prompts[0];
+      if (matchedPrompt && matchedPrompt.id !== activeId) {
+        setActiveId(matchedPrompt.id);
+      }
+    }
+
+    if (paramSample.trim()) {
+      setTestMessage(paramSample.trim());
+      setCarriedSampleBanner(paramSample.trim());
+    }
+    if (paramTurn >= 1 && paramTurn <= 12) {
+      setTestTurnCount(paramTurn);
+    }
+
+    setTab('editor');
+    if (paramFocus) {
+      setHighlightSection(paramFocus);
+      window.setTimeout(() => {
+        if (paramFocus === 'objectionHandling' && fieldRefs.current.objectionHandling) {
+          setFocusedField('objectionHandling');
+          fieldRefs.current.objectionHandling.scrollIntoView({ behavior: 'smooth', block: 'center' });
+          fieldRefs.current.objectionHandling.focus();
+        } else if (paramFocus === 'leadTiming' && leadTimingRef.current) {
+          leadTimingRef.current.scrollIntoView({ behavior: 'smooth', block: 'center' });
+          leadTimingRef.current.focus();
+        } else if (fieldRefs.current.leadGuidePrompt) {
+          setFocusedField('leadGuidePrompt');
+          fieldRefs.current.leadGuidePrompt.scrollIntoView({ behavior: 'smooth', block: 'center' });
+          fieldRefs.current.leadGuidePrompt.focus();
+        }
+      }, 160);
+      window.setTimeout(() => setHighlightSection(null), 4200);
+    }
+  }, [prompts, sites, searchParams, activeId, selectedSiteId, setSelectedSiteId]);
 
   useEffect(() => {
     if (!activePrompt) return;
@@ -485,9 +546,6 @@ export function PromptsPage() {
     <Layout
       toolbarActions={
         <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
-          <Link to="/ai-providers" className="btn btn-sm" style={{ textDecoration: 'none' }}>
-            <KeyRound size={13} /> 模型配置
-          </Link>
           <Link to="/sandbox" className="btn btn-sm btn-soft" style={{ textDecoration: 'none' }}>
             <MonitorSmartphone size={13} /> 在线客服沙盒
           </Link>
@@ -533,13 +591,6 @@ export function PromptsPage() {
                 ? `${readiness.activeProviderName} · ${readiness.activeModel}`
                 : '未配置外部 AI 模型（当前规则兜底）'}
             </div>
-            <div style={{ fontSize: 11, color: 'var(--color-faint)', marginTop: 1 }}>
-              {readiness?.llmReady
-                ? readiness.routeBound
-                  ? '已绑定 chat_reply 主路由，前台实时启用 AI 回复'
-                  : '已自动启用已配置的可用 AI 模型进行在线回复'
-                : '配置 AI 供应商后自动接管在线 Agent 智能回复'}
-            </div>
           </div>
           <Link to="/ai-providers" className="btn btn-sm" style={{ textDecoration: 'none', flexShrink: 0 }}>
             {readiness?.llmReady ? '管理模型' : '去配置 AI'}
@@ -564,12 +615,9 @@ export function PromptsPage() {
             <div style={{ fontWeight: 600, fontSize: 13, marginTop: 2 }} className="num">
               {readiness?.kbSourcesCount ?? 0} 份知识源 · {readiness?.publishedFaqsCount ?? 0} 篇公开 FAQ
             </div>
-            <div style={{ fontSize: 11, color: 'var(--color-faint)', marginTop: 1 }}>
-              Hybrid RAG + 已发布 FAQ 联合召回注入提示词
-            </div>
           </div>
           <Link to="/knowledge" className="btn btn-sm" style={{ textDecoration: 'none', flexShrink: 0 }}>
-            知识管理
+            知识中心
           </Link>
         </div>
 
@@ -590,9 +638,6 @@ export function PromptsPage() {
             </div>
             <div style={{ fontWeight: 600, fontSize: 13, marginTop: 2 }} className="num">
               共 {prompts.length} 套模板 · {prompts.filter((p) => p.enabled).length} 套启用
-            </div>
-            <div style={{ fontSize: 11, color: 'var(--color-faint)', marginTop: 1 }}>
-              支持按站点绑定、变量注入与手机号自动识别防重复要号
             </div>
           </div>
           <button
@@ -617,9 +662,7 @@ export function PromptsPage() {
             marginBottom: 12,
           }}
         >
-          <span style={{ fontSize: 12, color: 'var(--color-sub)' }}>
-            按当前站点作用域筛选提示词模板：
-          </span>
+          <span style={{ fontSize: 12, color: 'var(--color-sub)' }}>站点作用域：</span>
           <div className="scope-pills">
             {(
               [
@@ -757,12 +800,10 @@ export function PromptsPage() {
                   {!activePrompt.enabled && <span className="badge badge-red">已停用</span>}
                 </div>
                 <div style={{ fontSize: 11.5, color: 'var(--color-sub)', marginTop: 2 }}>
-                  标识：<code>{activePrompt.slug}</code> · 最近更新：{activePrompt.updatedBy} ·{' '}
+                  标识：<code>{activePrompt.slug}</code> · 最近更新：{activePrompt.updatedBy}
                   {activePrompt.boundSiteNames.length > 0
-                    ? `已专属绑定：${activePrompt.boundSiteNames.join('、')}`
-                    : activePrompt.isDefault
-                      ? '未绑定专属提示词的所有站点将自动使用此模板'
-                      : '可在下方绑定至指定站点或设为全局默认'}
+                    ? ` · 已绑定：${activePrompt.boundSiteNames.join('、')}`
+                    : ''}
                 </div>
               </div>
               <div style={{ display: 'flex', gap: 6, flexShrink: 0, flexWrap: 'wrap' }}>
@@ -843,6 +884,46 @@ export function PromptsPage() {
 
               {tab === 'editor' && (
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+                  {carriedSampleBanner && (
+                    <div
+                      style={{
+                        padding: '10px 13px',
+                        borderRadius: 10,
+                        background: '#FFF9FA',
+                        border: '1px solid #FECDD3',
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
+                        gap: 10,
+                        flexWrap: 'wrap',
+                        fontSize: 12,
+                      }}
+                    >
+                      <div style={{ color: '#881337', flex: 1, minWidth: 220 }}>
+                        <strong>已带入未留资会话真实提问：</strong>「{carriedSampleBanner}」—— 修改下方留电引导或异议处理话术后，可直接在沙盒用该问题回测验证。
+                      </div>
+                      <div style={{ display: 'flex', gap: 6 }}>
+                        <button
+                          type="button"
+                          className="btn btn-primary btn-sm"
+                          onClick={() => setTab('playground')}
+                        >
+                          <Play size={12} /> 去沙盒用此问题回测
+                        </button>
+                        <button
+                          type="button"
+                          className="btn btn-sm"
+                          onClick={() => {
+                            setCarriedSampleBanner('');
+                            setSearchParams({}, { replace: true });
+                          }}
+                        >
+                          关闭提示
+                        </button>
+                      </div>
+                    </div>
+                  )}
+
                   {/* Basic Metadata */}
                   <div
                     style={{
@@ -966,7 +1047,7 @@ export function PromptsPage() {
                   >
                     <div style={{ fontSize: 12, fontWeight: 600, color: 'var(--color-brand)', display: 'flex', alignItems: 'center', gap: 6 }}>
                       <Code2 size={13} />
-                      动态变量快捷插入（点击即插入到当前光标所在提示词框，运行时自动替换为对应站点配置）
+                      动态变量插入
                     </div>
                     <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
                       {variablesMeta.map((v) => (
@@ -997,7 +1078,7 @@ export function PromptsPage() {
                     }}
                   >
                     <div>
-                      <label className="field-label">1. 角色设定与人设口吻（Role Prompt）</label>
+                      <label className="field-label">1. 角色设定与人设口吻</label>
                       <textarea
                         ref={(el) => {
                           fieldRefs.current.rolePrompt = el;
@@ -1012,7 +1093,7 @@ export function PromptsPage() {
                     </div>
 
                     <div>
-                      <label className="field-label">2. 知识库与 FAQ 问答规范（Knowledge Grounding Prompt）</label>
+                      <label className="field-label">2. 知识库与 FAQ 问答规范</label>
                       <textarea
                         ref={(el) => {
                           fieldRefs.current.knowledgePrompt = el;
@@ -1040,7 +1121,7 @@ export function PromptsPage() {
                     >
                       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
                         <span className="field-label" style={{ marginBottom: 0, color: 'var(--color-brand)', display: 'flex', alignItems: 'center', gap: 6 }}>
-                          <PhoneCall size={14} /> 3. 引导用户提供手机号策略与话术（Lead Guidance Prompt）
+                          <PhoneCall size={14} /> 3. 手机号引导策略与话术
                         </span>
                         <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12.5, cursor: 'pointer', fontWeight: 600 }}>
                           <input
@@ -1068,7 +1149,13 @@ export function PromptsPage() {
                         <div>
                           <label className="field-label">留电卡片触发时机</label>
                           <select
+                            ref={leadTimingRef}
                             className="select"
+                            style={
+                              highlightSection === 'leadTiming'
+                                ? { borderColor: '#E11D48', boxShadow: '0 0 0 3px rgba(225, 29, 72, 0.14)' }
+                                : undefined
+                            }
                             value={leadTriggerTiming}
                             onChange={(e) =>
                               setLeadTriggerTiming(e.target.value as PromptLeadTimingOverride)
@@ -1095,7 +1182,7 @@ export function PromptsPage() {
 
                       <div className="grid-2">
                         <div>
-                          <label className="field-label">覆写利益诱饵（留空则继承站点 valueHook）</label>
+                          <label className="field-label">利益钩子覆写</label>
                           <input
                             className="input"
                             value={valueHookOverride}
@@ -1104,7 +1191,7 @@ export function PromptsPage() {
                           />
                         </div>
                         <div>
-                          <label className="field-label">覆写回电承诺（留空则继承站点 slaText）</label>
+                          <label className="field-label">回电时效覆写</label>
                           <input
                             className="input"
                             value={slaTextOverride}
@@ -1115,12 +1202,17 @@ export function PromptsPage() {
                       </div>
 
                       <div>
-                        <label className="field-label">引导留电核心指令（支持变量）</label>
+                        <label className="field-label">引导留电指令</label>
                         <textarea
                           ref={(el) => {
                             fieldRefs.current.leadGuidePrompt = el;
                           }}
                           className="textarea"
+                          style={
+                            highlightSection === 'leadGuidePrompt'
+                              ? { borderColor: '#E11D48', boxShadow: '0 0 0 3px rgba(225, 29, 72, 0.14)' }
+                              : undefined
+                          }
                           rows={4}
                           value={leadGuidePrompt}
                           onFocus={() => setFocusedField('leadGuidePrompt')}
@@ -1130,12 +1222,17 @@ export function PromptsPage() {
                       </div>
 
                       <div>
-                        <label className="field-label">客户婉拒留电异议处理规范（防骚扰）</label>
+                        <label className="field-label">婉拒异议处理</label>
                         <textarea
                           ref={(el) => {
                             fieldRefs.current.objectionHandling = el;
                           }}
                           className="textarea"
+                          style={
+                            highlightSection === 'objectionHandling'
+                              ? { borderColor: '#E11D48', boxShadow: '0 0 0 3px rgba(225, 29, 72, 0.14)' }
+                              : undefined
+                          }
                           rows={2}
                           value={objectionHandling}
                           onFocus={() => setFocusedField('objectionHandling')}
@@ -1149,7 +1246,7 @@ export function PromptsPage() {
                       <div>
                         <label className="field-label">
                           <Shield size={12} style={{ verticalAlign: -1, marginRight: 4 }} />
-                          4. 合规红线与防幻觉规则（Guardrail Prompt）
+                          4. 合规红线与防幻觉规则
                         </label>
                         <textarea
                           ref={(el) => {
@@ -1163,7 +1260,7 @@ export function PromptsPage() {
                         />
                       </div>
                       <div>
-                        <label className="field-label">5. 回复风格与排版节奏（Output Style Prompt）</label>
+                        <label className="field-label">5. 回复风格与排版节奏</label>
                         <textarea
                           ref={(el) => {
                             fieldRefs.current.outputStylePrompt = el;
@@ -1179,7 +1276,7 @@ export function PromptsPage() {
 
                     <div className="grid-2">
                       <div>
-                        <label className="field-label">模型温度覆写 Temperature（选填 0.0~1.5，留空继承路由）</label>
+                        <label className="field-label">模型温度覆写（0.0~1.5）</label>
                         <input
                           className="input num"
                           value={temperatureInput}
@@ -1188,7 +1285,7 @@ export function PromptsPage() {
                         />
                       </div>
                       <div>
-                        <label className="field-label">本次修改变更备注（写入版本历史）</label>
+                        <label className="field-label">变更备注</label>
                         <input
                           className="input"
                           value={changeNote}
@@ -1212,13 +1309,8 @@ export function PromptsPage() {
                     }}
                   >
                     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
-                      <div>
-                        <div className="field-label" style={{ marginBottom: 2, display: 'flex', alignItems: 'center', gap: 5 }}>
-                          <Globe size={13} color="var(--color-brand)" /> 绑定到指定站点（在线 Agent 实时生效）
-                        </div>
-                        <div style={{ fontSize: 11.5, color: 'var(--color-sub)' }}>
-                          勾选后点击「更新站点绑定」即可将该提示词直接应用到对应网站的前台在线客服；未单独绑定的站点将自动继承「全局默认」模板。
-                        </div>
+                      <div className="field-label" style={{ marginBottom: 0, display: 'flex', alignItems: 'center', gap: 5 }}>
+                        <Globe size={13} color="var(--color-brand)" /> 绑定到指定站点
                       </div>
                       <button
                         type="button"
@@ -1311,7 +1403,7 @@ export function PromptsPage() {
                   >
                     <div className="grid-3">
                       <div>
-                        <label className="field-label">模拟目标站点（注入该站人设与知识库）</label>
+                        <label className="field-label">模拟目标站点</label>
                         <select
                           className="select"
                           value={testSiteId}
@@ -1365,7 +1457,7 @@ export function PromptsPage() {
                     <div>
                       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6, flexWrap: 'wrap', gap: 6 }}>
                         <label className="field-label" style={{ marginBottom: 0 }}>
-                          模拟访客提问（支持直接测试含手机号或婉拒留电的话术）
+                          模拟访客提问
                         </label>
                         <div style={{ display: 'flex', gap: 5, flexWrap: 'wrap' }}>
                           {QUICK_TEST_CASES.map((tc) => (

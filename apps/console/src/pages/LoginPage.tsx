@@ -56,9 +56,7 @@ export function LoginPage() {
           </div>
           <div>
             <h1 style={{ margin: 0, fontSize: 18 }}>猎看Agent客服系统</h1>
-            <div style={{ fontSize: 12, color: 'var(--color-faint)' }}>
-              AIChat · 多端 AI 客服与统一模型能力中心
-            </div>
+            <div style={{ fontSize: 12, color: 'var(--color-faint)' }}>AIChat</div>
           </div>
         </div>
 
@@ -107,15 +105,11 @@ export function LoginPage() {
           <Lock size={14} /> {loading ? '正在登录...' : '登录管理后台'}
         </button>
 
-        <div style={{ fontSize: 11.5, color: 'var(--color-faint)', lineHeight: 1.5 }}>
-          {isLocalDev ? (
-            <>
-              本地开发默认账号：<code>admin</code> / <code>admin</code>（生产环境请通过 <code>.env</code> 配置强口令）
-            </>
-          ) : (
-            '请使用管理员账号与密钥登录，所有管理操作均记录安全审计日志。'
-          )}
-        </div>
+        {isLocalDev && (
+          <div style={{ fontSize: 11.5, color: 'var(--color-faint)', lineHeight: 1.5 }}>
+            本地开发默认账号：<code>admin</code> / <code>admin</code>（生产环境请通过 <code>.env</code> 配置强口令）
+          </div>
+        )}
       </form>
     </div>
   );

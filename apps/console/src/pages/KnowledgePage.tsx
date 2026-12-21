@@ -306,7 +306,7 @@ export function KnowledgePage() {
               知识源 ({srcData?.items.length || 0})
             </button>
             <button type="button" className={`seg-tab ${tab === 'faq' ? 'on' : ''}`} onClick={() => setTab('faq')}>
-              FAQ 审核池 ({faqData?.items.length || 0})
+              问答候选挖掘 ({faqData?.items.length || 0})
             </button>
             <button type="button" className={`seg-tab ${tab === 'search' ? 'on' : ''}`} onClick={() => setTab('search')}>
               Hybrid 检索测试
@@ -556,7 +556,7 @@ export function KnowledgePage() {
       {tab === 'faq' && (
         <section className="panel">
           <div className="panel-head">
-            <h2>AI FAQ 候选审核池（强制 PII 脱敏 · 审阅后一键发布入库）</h2>
+            <h2>问答候选挖掘池</h2>
             <div className="seg-tabs">
               {(['all', 'draft', 'published'] as const).map((st) => (
                 <button

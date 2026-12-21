@@ -299,12 +299,7 @@ https:// {
       {/* Section 1: Switches & Disabled Fallback */}
       <div style={{ border: '1px solid var(--color-line)', borderRadius: 12, padding: 16, display: 'flex', flexDirection: 'column', gap: 12 }}>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
-          <div>
-            <strong style={{ fontSize: 14 }}>1. 本站 FAQ 模块与前台开关</strong>
-            <div style={{ fontSize: 12, color: 'var(--color-sub)' }}>
-              独立控制该网站是否启用 FAQ 能力、是否对外开放前台帮助中心，以及关闭时的跳转/兜底行为
-            </div>
-          </div>
+          <strong style={{ fontSize: 14 }}>1. 本站 FAQ 模块与前台开关</strong>
           <div style={{ display: 'flex', gap: 6 }}>
             <a className="btn btn-sm" href={defaultBase} target="_blank" rel="noreferrer" style={{ textDecoration: 'none' }}>
               <ExternalLink size={12} /> 默认路径首页
@@ -321,29 +316,21 @@ https:// {
         </div>
 
         <div className="grid-2">
-          <label style={{ display: 'flex', alignItems: 'flex-start', gap: 8, padding: 10, border: '1px solid var(--color-line)', borderRadius: 9, cursor: 'pointer' }}>
+          <label style={{ display: 'flex', alignItems: 'center', gap: 8, padding: 10, border: '1px solid var(--color-line)', borderRadius: 9, cursor: 'pointer' }}>
             <input
               type="checkbox"
               checked={form.faqEnabled}
               onChange={(e) => setForm({ ...form, faqEnabled: e.target.checked })}
-              style={{ marginTop: 3 }}
             />
-            <div>
-              <div style={{ fontWeight: 600, fontSize: 13 }}>启用本站 FAQ 能力</div>
-              <div style={{ fontSize: 12, color: 'var(--color-sub)' }}>开启后支持对话自动沉淀 FAQ 及知识库联动</div>
-            </div>
+            <span style={{ fontWeight: 600, fontSize: 13 }}>启用本站 FAQ 能力</span>
           </label>
-          <label style={{ display: 'flex', alignItems: 'flex-start', gap: 8, padding: 10, border: '1px solid var(--color-line)', borderRadius: 9, cursor: 'pointer' }}>
+          <label style={{ display: 'flex', alignItems: 'center', gap: 8, padding: 10, border: '1px solid var(--color-line)', borderRadius: 9, cursor: 'pointer' }}>
             <input
               type="checkbox"
               checked={form.portalEnabled}
               onChange={(e) => setForm({ ...form, portalEnabled: e.target.checked })}
-              style={{ marginTop: 3 }}
             />
-            <div>
-              <div style={{ fontWeight: 600, fontSize: 13 }}>开放本站前台 FAQ 页面</div>
-              <div style={{ fontSize: 12, color: 'var(--color-sub)' }}>关闭后仅内部沉淀知识，前台按下方策略跳转或隐藏</div>
-            </div>
+            <span style={{ fontWeight: 600, fontSize: 13 }}>开放本站前台 FAQ 页面</span>
           </label>
         </div>
 
@@ -402,12 +389,7 @@ https:// {
 
       {/* Section 2: Custom Domain Binding & DNS Wizard */}
       <div style={{ border: '1px solid var(--color-line)', borderRadius: 12, padding: 16, display: 'flex', flexDirection: 'column', gap: 12 }}>
-        <div>
-          <strong style={{ fontSize: 14 }}>2. 独立前台 FAQ 域名绑定（DNS 解析直达）</strong>
-          <div style={{ fontSize: 12, color: 'var(--color-sub)' }}>
-            将客户的子域名（如 <code>help.brand.com</code>）通过 CNAME 解析指向本系统，访客访问该域名将直接进入本站专属白标 FAQ（且与管理后台完全隔离）
-          </div>
-        </div>
+        <strong style={{ fontSize: 14 }}>2. 独立前台 FAQ 域名绑定</strong>
 
         <div
           style={{
@@ -584,12 +566,7 @@ https:// {
       {/* Section 3: Brand, SEO & CLI UI Theme */}
       <div style={{ border: '1px solid var(--color-line)', borderRadius: 12, padding: 16, display: 'flex', flexDirection: 'column', gap: 12 }}>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
-          <div>
-            <strong style={{ fontSize: 14 }}>3. 品牌白标、SEO 与 CLI 主题 UI 绑定</strong>
-            <div style={{ fontSize: 12, color: 'var(--color-sub)' }}>
-              配置三页（首页 / 列表页 / 详情页）品牌信息、客服挂件联动，并绑定通过 CLI Skill 发布的 UI 主题包
-            </div>
-          </div>
+          <strong style={{ fontSize: 14 }}>3. 品牌白标、SEO 与 CLI 主题 UI 绑定</strong>
           <button
             type="button"
             className="btn btn-sm btn-soft"
@@ -601,7 +578,7 @@ https:// {
 
         <div className="grid-2">
           <div>
-            <label className="field-label">绑定前台 UI 主题包（支持 CLI 热发版与回滚）</label>
+            <label className="field-label">前台 UI 主题包</label>
             <select
               className="select"
               value={form.themeKey}
@@ -782,7 +759,7 @@ https:// {
 
         <div>
           <button type="button" className="btn btn-sm" onClick={() => setShowCustomCss((v) => !v)}>
-            {showCustomCss ? '收起轻量自定义 CSS' : '展开轻量自定义 CSS（深度 UI 改造推荐使用 CLI 主题包）'}
+            {showCustomCss ? '收起自定义 CSS' : '展开自定义 CSS'}
           </button>
           {showCustomCss && (
             <textarea

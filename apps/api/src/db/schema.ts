@@ -68,6 +68,15 @@ export const conversations = pgTable('conversations', {
   sentiment: text('sentiment'),
   summary: text('summary'),
   resolvedBy: text('resolved_by'),
+  leadCaptured: boolean('lead_captured').notNull().default(false),
+  entryChannel: text('entry_channel').notNull().default('widget_embedded'),
+  visitorTurnCount: integer('visitor_turn_count').notNull().default(0),
+  aiTurnCount: integer('ai_turn_count').notNull().default(0),
+  leadCardShownCount: integer('lead_card_shown_count').notNull().default(0),
+  leadCardFirstTurn: integer('lead_card_first_turn'),
+  highIntentHit: boolean('high_intent_hit').notNull().default(false),
+  leadObjectionHit: boolean('lead_objection_hit').notNull().default(false),
+  lastVisitorMessage: text('last_visitor_message').notNull().default(''),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
 });
@@ -83,6 +92,7 @@ export const messages = pgTable('messages', {
   toolCallsJson: jsonb('tool_calls_json').notNull().default([]),
   confidence: numeric('confidence', { precision: 4, scale: 3 }),
   internalNote: boolean('internal_note').notNull().default(false),
+  leadCardShown: boolean('lead_card_shown').notNull().default(false),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
 });
 

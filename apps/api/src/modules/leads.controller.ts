@@ -657,6 +657,27 @@ export class LeadsController {
 
     const actorLabel = req.actor?.actorLabel || 'admin';
     if (d.status && d.status !== cur.status) {
+      if (cur.conversation_id) {
+        await this.db.pool.query(
+          `UPDATE conversations c
+           SET lead_captured = EXISTS (
+             SELECT 1 FROM leads l
+             WHERE l.tenant_id = c.tenant_id
+               AND l.status != 'invalid'
+               AND (
+                 l.conversation_id = c.id
+                 OR (
+                   l.visitor_id IS NOT NULL
+                   AND l.visitor_id = c.visitor_id
+                   AND l.site_id = c.site_id
+                   AND l.created_at >= c.created_at - INTERVAL '2 hours'
+                 )
+               )
+           )
+           WHERE c.id = $1 AND c.tenant_id = $2`,
+          [cur.conversation_id, DEFAULT_TENANT_ID],
+        );
+      }
       await this.leadsService.logActivity({
         leadId: id,
         activityType: 'status_changed',
@@ -698,10 +719,31 @@ export class LeadsController {
   async deleteLead(@Param('id') id: string, @Req() req: AuthenticatedRequest) {
     if (!UUID_RE.test(id)) throw new BadRequestException('Invalid lead id');
     const res = await this.db.pool.query(
-      `DELETE FROM leads WHERE id = $1 AND tenant_id = $2 RETURNING phone, wechat`,
+      `DELETE FROM leads WHERE id = $1 AND tenant_id = $2 RETURNING phone, wechat, conversation_id`,
       [id, DEFAULT_TENANT_ID],
     );
     if (!res.rows[0]) throw new NotFoundException('Lead not found');
+    if (res.rows[0].conversation_id) {
+      await this.db.pool.query(
+        `UPDATE conversations c
+         SET lead_captured = EXISTS (
+           SELECT 1 FROM leads l
+           WHERE l.tenant_id = c.tenant_id
+             AND l.status != 'invalid'
+             AND (
+               l.conversation_id = c.id
+               OR (
+                 l.visitor_id IS NOT NULL
+                 AND l.visitor_id = c.visitor_id
+                 AND l.site_id = c.site_id
+                 AND l.created_at >= c.created_at - INTERVAL '2 hours'
+               )
+             )
+         )
+         WHERE c.id = $1 AND c.tenant_id = $2`,
+        [res.rows[0].conversation_id, DEFAULT_TENANT_ID],
+      );
+    }
     await this.audit.log({
       actor: req.actor,
       action: 'leads.delete',

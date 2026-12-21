@@ -493,13 +493,8 @@ export function SiteChatPageTab({ site, onToast, onRefreshSites }: SiteChatPageT
             gap: 10,
           }}
         >
-          <div>
-            <div style={{ fontSize: 14.5, fontWeight: 700, color: 'var(--color-ink)' }}>
-              独立 AI 客服对话页与官网点击行为
-            </div>
-            <div style={{ fontSize: 12.5, color: 'var(--color-sub)', marginTop: 2 }}>
-              开启后，支持将官网悬浮按钮设为「点击跳转独立对话页」（爱番番/商桥同款高转化大窗），并自动生成免 SDK 直链与推广二维码。
-            </div>
+          <div style={{ fontSize: 14.5, fontWeight: 700, color: 'var(--color-ink)' }}>
+            独立 AI 客服对话页与官网点击行为
           </div>
           <label
             style={{
@@ -682,7 +677,7 @@ export function SiteChatPageTab({ site, onToast, onRefreshSites }: SiteChatPageT
             checked={form.showPopoutButtonInWidget}
             onChange={(e) => setForm((p) => ({ ...p, showPopoutButtonInWidget: e.target.checked }))}
           />
-          页内悬浮窗顶栏显示「独立大窗继续对话」图标（点击可携带当前在途聊天记录无缝切大屏）
+          悬浮窗顶栏显示「切独立大窗」按钮
         </label>
       </div>
 
@@ -703,9 +698,6 @@ export function SiteChatPageTab({ site, onToast, onRefreshSites }: SiteChatPageT
           <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
             <Sparkles size={15} style={{ color: 'var(--color-brand)' }} />
             <strong style={{ fontSize: 14 }}>独立对话页直达链接 & 免 SDK 推广物料</strong>
-            <span className="badge badge-green" style={{ fontSize: 11 }}>
-              可直接用于官网按钮 / 广告落地页 / 公众号菜单
-            </span>
           </div>
 
           <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
@@ -728,9 +720,7 @@ export function SiteChatPageTab({ site, onToast, onRefreshSites }: SiteChatPageT
             </a>
           </div>
 
-          <div style={{ fontSize: 12, color: 'var(--color-sub)' }}>
-            免嵌入 JS 按钮代码（挂在网站任意「立即咨询」「获取报价」按钮上即可直达）：
-          </div>
+          <div style={{ fontSize: 12, color: 'var(--color-sub)' }}>免 SDK 按钮代码</div>
           <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
             <code
               style={{
@@ -869,7 +859,7 @@ export function SiteChatPageTab({ site, onToast, onRefreshSites }: SiteChatPageT
 
           {/* Logo Upload */}
           <div className="field">
-            <label>企业圆形 Logo（支持上传 PNG/JPG/WebP ≤ 2MB 或填外部 HTTPS URL）</label>
+            <label>企业 Logo</label>
             <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
               <input
                 className="input"
@@ -895,7 +885,7 @@ export function SiteChatPageTab({ site, onToast, onRefreshSites }: SiteChatPageT
           {/* Top Notice & Opening Message */}
           <div className="field">
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-              <label>对话区顶部置顶公告（支持 ==红字高亮== 强调核心业务与电话）</label>
+              <label>顶部置顶公告</label>
               <label style={{ fontSize: 12, display: 'inline-flex', alignItems: 'center', gap: 5, cursor: 'pointer' }}>
                 <input
                   type="checkbox"
@@ -914,7 +904,7 @@ export function SiteChatPageTab({ site, onToast, onRefreshSites }: SiteChatPageT
           </div>
 
           <div className="field">
-            <label>首条客服欢迎消息（留空继承站点欢迎语，支持 **加粗** 与 ==重点红字==）</label>
+            <label>首条欢迎消息</label>
             <textarea
               className="textarea"
               rows={3}
@@ -926,7 +916,7 @@ export function SiteChatPageTab({ site, onToast, onRefreshSites }: SiteChatPageT
 
           <div className="field">
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-              <label>输入框上方快捷问题胶囊（每行 1 条，留空自动继承站点快捷提问）</label>
+              <label>快捷问题胶囊</label>
               <label style={{ fontSize: 12, display: 'inline-flex', alignItems: 'center', gap: 5, cursor: 'pointer' }}>
                 <input
                   type="checkbox"
@@ -1381,10 +1371,18 @@ export function SiteChatPageTab({ site, onToast, onRefreshSites }: SiteChatPageT
           gap: 12,
         }}
       >
-        <div>
-          <div style={{ fontSize: 14, fontWeight: 700 }}>独立客服自定义域名绑定（可选 · 如 kf.yourbrand.com）</div>
-          <div style={{ fontSize: 12.5, color: 'var(--color-sub)', marginTop: 3 }}>
-            将客户自己的二级域名 CNAME 指向 <code>{cnameTarget}</code>，访问根路径即可 100% 白标直达独立对话页，且系统严格封禁后台管理台暴露。
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8 }}>
+          <div style={{ fontSize: 14, fontWeight: 700 }}>独立客服自定义域名绑定</div>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12 }}>
+            <span style={{ color: 'var(--color-sub)' }}>CNAME 目标：</span>
+            <code style={{ padding: '2px 6px', background: '#F1F5F9', borderRadius: 5 }}>{cnameTarget}</code>
+            <button
+              type="button"
+              className="btn btn-sm"
+              onClick={() => copyText(cnameTarget, 'CNAME 目标已复制')}
+            >
+              <Copy size={12} /> 复制
+            </button>
           </div>
         </div>
 

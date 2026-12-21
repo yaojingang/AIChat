@@ -20,9 +20,13 @@ const DEMO_IDS = {
   visitor1: '33333333-3333-4333-8333-333333333391',
   visitor2: '33333333-3333-4333-8333-333333333392',
   visitor3: '33333333-3333-4333-8333-333333333393',
+  visitor4: '33333333-3333-4333-8333-333333333394',
+  visitor5: '33333333-3333-4333-8333-333333333395',
   conv1: '44444444-4444-4444-8444-444444444491',
   conv2: '44444444-4444-4444-8444-444444444492',
   conv3: '44444444-4444-4444-8444-444444444493',
+  conv4: '44444444-4444-4444-8444-444444444494',
+  conv5: '44444444-4444-4444-8444-444444444495',
   cand1: '55555555-5555-4555-8555-555555555591',
   cand2: '55555555-5555-4555-8555-555555555592',
 };
@@ -598,14 +602,16 @@ export class DemoSiteService {
         kwMap.set(kw.keyword, String(kwRes.rows[0].id));
       }
 
-      // 6. Insert 3 Visitors + 3 Conversations + Messages + QA Evaluations + Sample Lead bound strictly to DEMO_SITE_ID
+      // 6. Insert 5 Visitors + 5 Conversations (including 2 realistic unconverted engaged samples) + Messages + QA Evaluations + Sample Lead bound strictly to DEMO_SITE_ID
       await client.query(
         `INSERT INTO visitors (
            id, tenant_id, site_id, external_user_id, visitor_uid, visit_count, hmac_verified, name, email, attributes_json, last_page_url
          ) VALUES
          ($1, $2, $3, 'demo_u_01', 'vid_demo_lin_01', 1, TRUE, '林致远（前端负责人）', 'lin@zhiyun-demo.cn', $4::jsonb, 'https://demo.omnidesk.local/docs'),
          ($5, $2, $3, 'demo_u_02', 'vid_demo_zhou_02', 2, TRUE, '周明轩（运营总监）', 'zhou@zhiyun-demo.cn', $6::jsonb, 'https://demo.omnidesk.local/pricing'),
-         ($7, $2, $3, NULL, 'vid_demo_shen_03', 2, FALSE, '沈清岚（架构评估）', 'shen@zhiyun-demo.cn', $8::jsonb, 'https://demo.omnidesk.local/pricing')`,
+         ($7, $2, $3, NULL, 'vid_demo_shen_03', 2, FALSE, '沈清岚（架构评估）', 'shen@zhiyun-demo.cn', $8::jsonb, 'https://demo.omnidesk.local/pricing'),
+         ($9, $2, $3, NULL, 'vid_demo_zheng_04', 1, FALSE, '郑嘉禾（政企采购评估）', 'guest@visitor.local', $10::jsonb, 'https://demo.omnidesk.local/pricing'),
+         ($11, $2, $3, NULL, 'vid_demo_chen_05', 1, FALSE, '陈书瑶（品牌增长负责）', 'guest@visitor.local', $12::jsonb, 'https://demo.omnidesk.local/solutions')`,
         [
           DEMO_IDS.visitor1,
           DEFAULT_TENANT_ID,
@@ -615,16 +621,39 @@ export class DemoSiteService {
           JSON.stringify({ plan: '企业版试用', dwellTime: '05分40秒' }),
           DEMO_IDS.visitor3,
           JSON.stringify({ plan: '官网访客', dwellTime: '02分18秒', phone: '138****8001' }),
+          DEMO_IDS.visitor4,
+          JSON.stringify({ plan: '官网高意向访客', dwellTime: '04分36秒' }),
+          DEMO_IDS.visitor5,
+          JSON.stringify({ plan: '官网访客', dwellTime: '03分05秒' }),
         ],
       );
 
       await client.query(
         `INSERT INTO conversations (
-           id, tenant_id, site_id, visitor_id, status, ai_confidence_avg, sentiment, summary, resolved_by, lead_captured, created_at, updated_at
+           id, tenant_id, site_id, visitor_id, status, ai_confidence_avg, sentiment, summary, resolved_by,
+           lead_captured, entry_channel, visitor_turn_count, ai_turn_count, lead_card_shown_count, lead_card_first_turn,
+           high_intent_hit, lead_objection_hit, last_visitor_message, created_at, updated_at
          ) VALUES
-         ($1, $2, $3, $4, 'ai_active', 0.94, '满意', '咨询官网一行代码接入及 React SPA 路由上下文同步，AI 引用接入指南完成解答', 'ai', FALSE, NOW() - INTERVAL '2 hours', NOW() - INTERVAL '95 minutes'),
-         ($5, $2, $3, $6, 'handoff_pending', 0.62, '焦急', '反馈测试脚本误触发导致账单超额 1,280 元申请减免，触发 500 元金额护栏待人工接管', NULL, FALSE, NOW() - INTERVAL '45 minutes', NOW() - INTERVAL '12 minutes'),
-         ($7, $2, $3, $8, 'resolved', 0.88, '高意向', '咨询私有化部署版本报价并留下手机号预约架构师 1 对 1 评估', 'ai', TRUE, NOW() - INTERVAL '1 day', NOW() - INTERVAL '18 hours')`,
+         ($1, $2, $3, $4, 'ai_active', 0.94, '满意', '咨询官网一行代码接入及 React SPA 路由上下文同步，AI 引用接入指南完成解答', 'ai',
+          FALSE, 'widget_embedded', 1, 1, 0, NULL, FALSE, FALSE,
+          '你好，我们官网是 React 单页应用，怎么用一行代码接入你们的智能客服？切换页面路由时会自动同步吗？',
+          NOW() - INTERVAL '2 hours', NOW() - INTERVAL '95 minutes'),
+         ($5, $2, $3, $6, 'handoff_pending', 0.62, '焦急', '反馈测试脚本误触发导致账单超额 1,280 元申请减免，触发 500 元金额护栏待人工接管', NULL,
+          FALSE, 'widget_embedded', 1, 1, 0, NULL, FALSE, FALSE,
+          '昨晚我们测试脚本死循环多调了很多次接口，账单多扣了 1,280 元超额费，这是首次误触发能帮我减免核销吗？',
+          NOW() - INTERVAL '25 minutes', NOW() - INTERVAL '10 minutes'),
+         ($7, $2, $3, $8, 'resolved', 0.88, '高意向', '咨询私有化部署版本报价并留下手机号预约架构师 1 对 1 评估', 'ai',
+          TRUE, 'standalone_direct', 1, 1, 1, 1, TRUE, FALSE,
+          '请问企业版支持私有化部署吗？另外如果客户机房完全断网，离线镜像包和向量模型怎么同步更新？',
+          NOW() - INTERVAL '1 day', NOW() - INTERVAL '18 hours'),
+         ($9, $2, $3, $10, 'ai_active', 0.89, '平和', '连续 3 轮深入咨询专业版与企业版报价差异、多站点席位计费及实施周期，AI 两次弹出留电卡但访客未填写静默离开', NULL,
+          FALSE, 'widget_embedded', 3, 3, 2, 1, TRUE, FALSE,
+          '那如果今年先上专业版，明年业务量大了升级到私有化企业版，历史知识库和会话数据能平滑迁移吗？',
+          NOW() - INTERVAL '5 hours', NOW() - INTERVAL '4 hours'),
+         ($11, $2, $3, $12, 'ai_active', 0.91, '平和', '咨询独立对话页与悬浮挂件 PC/移动端双端分流方案，表示暂不方便接听电话、希望先在线了解对比', NULL,
+          FALSE, 'standalone_direct', 2, 2, 0, NULL, TRUE, TRUE,
+          '我先在线了解一下功能和方案对比就行，暂时不方便留手机号，别打电话哈。',
+          NOW() - INTERVAL '8 hours', NOW() - INTERVAL '7 hours')`,
         [
           DEMO_IDS.conv1,
           DEFAULT_TENANT_ID,
@@ -634,6 +663,10 @@ export class DemoSiteService {
           DEMO_IDS.visitor2,
           DEMO_IDS.conv3,
           DEMO_IDS.visitor3,
+          DEMO_IDS.conv4,
+          DEMO_IDS.visitor4,
+          DEMO_IDS.conv5,
+          DEMO_IDS.visitor5,
         ],
       );
 
@@ -702,11 +735,35 @@ export class DemoSiteService {
 
       // Messages for Conv 3 (Resolved + QA Evaluated with 1 Knowledge Gap)
       await client.query(
-        `INSERT INTO messages (conversation_id, sender_type, content, citations_json, tool_calls_json, confidence, created_at)
+        `INSERT INTO messages (conversation_id, sender_type, content, citations_json, tool_calls_json, confidence, lead_card_shown, created_at)
          VALUES
-         ($1, 'visitor', '请问企业版支持私有化部署吗？另外如果客户机房完全断网，离线镜像包和向量模型怎么同步更新？', '[]'::jsonb, '[]'::jsonb, NULL, NOW() - INTERVAL '19 hours'),
-         ($1, 'ai', '支持！企业版提供 Docker Compose 与 Kubernetes 私有化交付，数据 100% 留存自有服务器并可对接内网大模型网关。\n\n关于完全断网机房的离线镜像包增量同步与本地向量模型更新清单，目前知识库暂无详细操作手册，建议留下企业邮箱由方案架构师发送完整《离线交付清单》。', '[]'::jsonb, '[]'::jsonb, 0.78, NOW() - INTERVAL '18 hours')`,
+         ($1, 'visitor', '请问企业版支持私有化部署吗？另外如果客户机房完全断网，离线镜像包和向量模型怎么同步更新？', '[]'::jsonb, '[]'::jsonb, NULL, FALSE, NOW() - INTERVAL '19 hours'),
+         ($1, 'ai', '支持！企业版提供 Docker Compose 与 Kubernetes 私有化交付，数据 100% 留存自有服务器并可对接内网大模型网关。\n\n关于完全断网机房的离线镜像包增量同步与本地向量模型更新清单，目前知识库暂无详细操作手册，建议在下方留下手机号或企业邮箱，由方案架构师发送完整《离线交付清单》。', '[]'::jsonb, '[]'::jsonb, 0.78, TRUE, NOW() - INTERVAL '18 hours')`,
         [DEMO_IDS.conv3],
+      );
+
+      // Messages for Conv 4 (3-turn pricing/upgrade consultation, AI showed lead card twice, visitor left without filling -> card_ignored)
+      await client.query(
+        `INSERT INTO messages (conversation_id, sender_type, content, citations_json, tool_calls_json, confidence, lead_card_shown, created_at)
+         VALUES
+         ($1, 'visitor', '你好，我们集团有 6 个子品牌网站想统一接入 AI 客服，专业版和企业版大概怎么收费？', '[]'::jsonb, '[]'::jsonb, NULL, FALSE, NOW() - INTERVAL '295 minutes'),
+         ($1, 'ai', '您好！针对多品牌多站点统一运营场景：\n- **专业版（¥6,800/月）**：支持最多 5 个站点接入、独立知识库隔离与双模式留电；\n- **企业版（按需定制）**：不限站点数，支持 Docker/K8s 私有化交付与专属域名绑定。\n\n您有 6 个子品牌官网，可以在下方留下手机号，安排专属方案顾问 10 分钟内回电为您核算集团多站点阶梯报价。', '[]'::jsonb, '[]'::jsonb, 0.92, TRUE, NOW() - INTERVAL '294 minutes'),
+         ($1, 'visitor', '坐席数量有限制吗？我们大概有 12 个销售和客服轮流跟进线索。', '[]'::jsonb, '[]'::jsonb, NULL, FALSE, NOW() - INTERVAL '280 minutes'),
+         ($1, 'ai', '专业版默认包含 10 个协同坐席（可按需增购），企业版支持不限坐席与细粒度角色权限管理。需要我为您预约顾问发一份《多站点选型与费用对比表》吗？在下方留个手机号即可。', '[]'::jsonb, '[]'::jsonb, 0.89, TRUE, NOW() - INTERVAL '279 minutes'),
+         ($1, 'visitor', '那如果今年先上专业版，明年业务量大了升级到私有化企业版，历史知识库和会话数据能平滑迁移吗？', '[]'::jsonb, '[]'::jsonb, NULL, FALSE, NOW() - INTERVAL '242 minutes'),
+         ($1, 'ai', '完全支持无缝迁移！云端专业版的知识切片、FAQ 文档、提示词版本及历史会话/线索台账均可一键整库导出并迁入私有化实例，业务零中断。', '[]'::jsonb, '[]'::jsonb, 0.87, FALSE, NOW() - INTERVAL '240 minutes')`,
+        [DEMO_IDS.conv4],
+      );
+
+      // Messages for Conv 5 (2-turn consultation with explicit phone objection -> objection)
+      await client.query(
+        `INSERT INTO messages (conversation_id, sender_type, content, citations_json, tool_calls_json, confidence, lead_card_shown, created_at)
+         VALUES
+         ($1, 'visitor', '独立对话页和网页右下角悬浮窗可以按 PC 端和手机端自动分流吗？另外推广落地页怎么接？', '[]'::jsonb, '[]'::jsonb, NULL, FALSE, NOW() - INTERVAL '475 minutes'),
+         ($1, 'ai', '可以的！后台支持按站点配置 **PC/移动双端智能分流**（例如 PC 官网跳转 1080px 双栏独立对话页展示品牌背书，手机端保持轻量全屏对话），同时可直接生成免 SDK 推广直链与高清二维码投放到广告落地页或公众号菜单。', '[]'::jsonb, '[]'::jsonb, 0.93, FALSE, NOW() - INTERVAL '474 minutes'),
+         ($1, 'visitor', '我先在线了解一下功能和方案对比就行，暂时不方便留手机号，别打电话哈。', '[]'::jsonb, '[]'::jsonb, NULL, FALSE, NOW() - INTERVAL '422 minutes'),
+         ($1, 'ai', '完全没关系，您先在线问我就好，绝不会电话打扰您！您目前更关注线索自动提取清洗，还是多站点知识库隔离？我直接用文字为您详细介绍。', '[]'::jsonb, '[]'::jsonb, 0.90, FALSE, NOW() - INTERVAL '420 minutes')`,
+        [DEMO_IDS.conv5],
       );
 
       // QA Evaluations (2 records: Conv1 high score, Conv3 with 1 knowledge gap)

@@ -16,12 +16,16 @@ import {
   History,
   ArrowLeft,
   Info,
+  AlertTriangle,
+  Sliders,
+  X,
 } from 'lucide-react';
 import { Layout } from '../components/Layout';
 import {
   apiFetch,
   ConversationDetail,
-  ConversationSummary,
+  ConversationLeadFilter,
+  ConversationsListResponse,
   FaqGenerateTopicOutput,
   getStoredToken,
   LeadsListResponse,
@@ -114,6 +118,17 @@ export function InboxPage() {
   const queryClient = useQueryClient();
   const { selectedSiteId, selectedSite } = useSiteContext();
   const [statusFilter, setStatusFilter] = useState('all');
+  const [leadFilter, setLeadFilter] = useState<ConversationLeadFilter>(
+    (searchParams.get('leadFilter') as ConversationLeadFilter) || 'all',
+  );
+  const [timeRange, setTimeRange] = useState<'all' | '7d' | '30d'>(
+    searchParams.get('range') === '7d' || searchParams.get('range') === '30d'
+      ? (searchParams.get('range') as '7d' | '30d')
+      : 'all',
+  );
+  const [modeScope, setModeScope] = useState<'all' | 'marketing'>(
+    searchParams.get('modeScope') === 'marketing' ? 'marketing' : 'all',
+  );
   const [search, setSearch] = useState('');
   const [selectedId, setSelectedId] = useState<string>(searchParams.get('id') || '');
   const [mobilePane, setMobilePane] = useState<'list' | 'chat' | 'info'>(
@@ -128,7 +143,21 @@ export function InboxPage() {
   useEffect(() => {
     if (searchParams.get('tab') === 'leads') {
       navigate('/leads', { replace: true });
-    } else if (searchParams.get('id')) {
+      return;
+    }
+    const lfParam = searchParams.get('leadFilter') as ConversationLeadFilter | null;
+    if (lfParam) {
+      setLeadFilter(lfParam);
+    }
+    const rParam = searchParams.get('range');
+    if (rParam === '7d' || rParam === '30d') {
+      setTimeRange(rParam);
+    }
+    const mParam = searchParams.get('modeScope');
+    if (mParam === 'marketing') {
+      setModeScope('marketing');
+    }
+    if (searchParams.get('id')) {
       setSelectedId(searchParams.get('id') || '');
       setMobilePane('chat');
     }
@@ -197,17 +226,50 @@ export function InboxPage() {
   });
 
   const { data: listData } = useQuery({
-    queryKey: ['conversations', statusFilter, search, selectedSiteId],
+    queryKey: ['conversations', statusFilter, leadFilter, timeRange, modeScope, search, selectedSiteId],
     queryFn: () => {
       const qs = new URLSearchParams();
       if (statusFilter !== 'all') qs.set('status', statusFilter);
+      if (leadFilter !== 'all') qs.set('leadFilter', leadFilter);
+      if (timeRange !== 'all') qs.set('range', timeRange);
+      if (modeScope !== 'all' && selectedSiteId === 'all') qs.set('modeScope', modeScope);
       if (selectedSiteId !== 'all') qs.set('siteId', selectedSiteId);
       if (search.trim()) qs.set('q', search.trim());
-      return apiFetch<{ items: ConversationSummary[] }>(`/api/v1/conversations?${qs.toString()}`);
+      return apiFetch<ConversationsListResponse>(`/api/v1/conversations?${qs.toString()}`);
     },
   });
 
   const items = listData?.items || [];
+  const lfCounts = listData?.leadFilterCounts;
+
+  const jumpToPromptTuning = (conv: ConversationDetail) => {
+    const diag = conv.unconvertedDiagnosis;
+    const visitorMsgs = (conv.messages || []).filter(
+      (m) => m.senderType === 'visitor' && !m.internalNote,
+    );
+    const sampleQuestion =
+      conv.lastVisitorMessage ||
+      visitorMsgs[visitorMsgs.length - 1]?.content ||
+      visitorMsgs[0]?.content ||
+      '';
+    const qs = new URLSearchParams();
+    qs.set('siteId', conv.siteId);
+    if (sampleQuestion.trim()) {
+      qs.set('sampleMsg', sampleQuestion.trim().slice(0, 220));
+    }
+    qs.set('turn', String(Math.max(1, conv.visitorTurnCount || visitorMsgs.length || 2)));
+
+    if (diag?.actionTarget === 'prompts_objection') {
+      qs.set('focus', 'objectionHandling');
+      navigate(`/prompts?${qs.toString()}`);
+    } else if (diag?.actionTarget === 'prompts_timing') {
+      qs.set('focus', 'leadTiming');
+      navigate(`/prompts?${qs.toString()}`);
+    } else {
+      qs.set('focus', 'leadGuidePrompt');
+      navigate(`/prompts?${qs.toString()}`);
+    }
+  };
   const activeId =
     selectedId && items.some((c) => c.id === selectedId) ? selectedId : items[0]?.id || '';
 
@@ -385,13 +447,117 @@ export function InboxPage() {
       <div className="inbox-grid" data-mobile-pane={mobilePane}>
         {/* Column 1: Session List */}
         <section className="inbox-col inbox-col-list">
-          <div style={{ padding: 12, borderBottom: '1px solid var(--color-line)' }}>
+          <div style={{ padding: '10px 12px', borderBottom: '1px solid var(--color-line)', display: 'flex', flexDirection: 'column', gap: 8 }}>
             <input
               className="input"
-              placeholder="搜索访客、站点或摘要…"
+              placeholder="搜索访客、站点、末轮提问或摘要…"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
             />
+
+            <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap' }} aria-label="留资转化筛选">
+              {(
+                [
+                  ['all', `全部${lfCounts ? ` (${lfCounts.all})` : ''}`],
+                  ['unconverted', `聊完未留${lfCounts ? ` (${lfCounts.unconverted})` : ''}`],
+                  ['captured', `已留电${lfCounts ? ` (${lfCounts.captured})` : ''}`],
+                  ['shallow_bounce', `首轮浅跳${lfCounts ? ` (${lfCounts.shallow_bounce})` : ''}`],
+                ] as Array<[ConversationLeadFilter, string]>
+              ).map(([key, label]) => {
+                const isActive =
+                  key === 'unconverted'
+                    ? leadFilter.startsWith('unconverted')
+                    : leadFilter === key;
+                return (
+                  <button
+                    key={key}
+                    type="button"
+                    className={`btn btn-sm ${isActive ? 'btn-soft' : ''}`}
+                    style={{
+                      height: 25,
+                      padding: '0 8px',
+                      fontSize: 11.5,
+                      borderColor: isActive ? 'var(--color-brand)' : undefined,
+                      color: isActive ? 'var(--color-brand)' : undefined,
+                    }}
+                    onClick={() => setLeadFilter(key)}
+                  >
+                    {label}
+                  </button>
+                );
+              })}
+            </div>
+
+            {leadFilter.startsWith('unconverted') && (
+              <div
+                style={{
+                  display: 'flex',
+                  gap: 4,
+                  flexWrap: 'wrap',
+                  padding: '6px 8px',
+                  borderRadius: 8,
+                  background: 'var(--color-wash)',
+                }}
+              >
+                {(
+                  [
+                    ['unconverted', '全部原因'],
+                    ['unconverted_card_ignored', `弹卡未填 (${lfCounts?.unconverted_card_ignored ?? 0})`],
+                    ['unconverted_no_invite', `未触发引导 (${lfCounts?.unconverted_no_invite ?? 0})`],
+                    ['unconverted_objection', `婉拒留电 (${lfCounts?.unconverted_objection ?? 0})`],
+                    ['unconverted_gap_handoff', `缺口/转接 (${lfCounts?.unconverted_gap_handoff ?? 0})`],
+                  ] as Array<[ConversationLeadFilter, string]>
+                ).map(([subKey, subLabel]) => (
+                  <button
+                    key={subKey}
+                    type="button"
+                    onClick={() => setLeadFilter(subKey)}
+                    style={{
+                      border:
+                        leadFilter === subKey
+                          ? '1px solid #FDA4AF'
+                          : '1px solid var(--color-line)',
+                      background: leadFilter === subKey ? '#FFF1F2' : '#FFFFFF',
+                      color: leadFilter === subKey ? '#BE123C' : 'var(--color-sub)',
+                      borderRadius: 6,
+                      padding: '2px 7px',
+                      fontSize: 11,
+                      fontWeight: leadFilter === subKey ? 700 : 500,
+                      cursor: 'pointer',
+                    }}
+                  >
+                    {subLabel}
+                  </button>
+                ))}
+              </div>
+            )}
+
+            {(timeRange !== 'all' || (modeScope === 'marketing' && selectedSiteId === 'all')) && (
+              <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
+                {timeRange !== 'all' && (
+                  <button
+                    type="button"
+                    className="badge badge-blue"
+                    style={{ border: 'none', cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: 3 }}
+                    onClick={() => setTimeRange('all')}
+                    title="点击切换回全量历史时间范围"
+                  >
+                    时间：{timeRange === '30d' ? '近 30 天' : '近 7 天'} <X size={10} />
+                  </button>
+                )}
+                {modeScope === 'marketing' && selectedSiteId === 'all' && (
+                  <button
+                    type="button"
+                    className="badge badge-blue"
+                    style={{ border: 'none', cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: 3 }}
+                    onClick={() => setModeScope('all')}
+                    title="点击显示包含纯客服站点的全部会话"
+                  >
+                    仅获客站点 <X size={10} />
+                  </button>
+                )}
+              </div>
+            )}
           </div>
           <div className="inbox-scroll">
             {items.map((c) => {
@@ -408,16 +574,33 @@ export function InboxPage() {
                 >
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6 }}>
                     <strong style={{ fontSize: 13 }}>{c.visitorName}</strong>
-                    <div style={{ display: 'flex', gap: 4 }}>
+                    <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap', justifyContent: 'flex-end' }}>
                       {c.leadCaptured && <span className="badge badge-green">已留电</span>}
+                      {!c.leadCaptured && c.convLeadState === 'unconverted' && c.unconvertedReasonLabel && (
+                        <span
+                          className={`badge ${
+                            c.unconvertedReason === 'objection' ? 'badge-red' : 'badge-amber'
+                          }`}
+                        >
+                          {c.unconvertedReasonLabel}
+                        </span>
+                      )}
                       <span className={`badge ${st.cls}`}>{st.label}</span>
                     </div>
                   </div>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 11.5, color: 'var(--color-sub)' }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 11.5, color: 'var(--color-sub)', flexWrap: 'wrap' }}>
                     <i className="dot" style={{ background: c.siteColor, marginRight: 0 }} />
                     <span>{c.siteShortName}</span>
                     <span>·</span>
-                    <span>第 {c.visitCount || 1} 次来访</span>
+                    <span className="num">{c.visitorTurnCount || 1} 轮</span>
+                    {(c.leadCardShownCount ?? 0) > 0 && (
+                      <>
+                        <span>·</span>
+                        <span className="num" style={{ color: 'var(--color-brand)' }}>
+                          弹卡 {c.leadCardShownCount}
+                        </span>
+                      </>
+                    )}
                     <span>·</span>
                     <span>{c.sentiment}</span>
                   </div>
@@ -580,7 +763,7 @@ export function InboxPage() {
                         </div>
                       )}
                       {m.internalNote && (
-                        <div style={{ fontSize: 11, fontWeight: 700, marginBottom: 4 }}>内部协作备注（仅坐席可见）</div>
+                        <div style={{ fontSize: 11, fontWeight: 700, marginBottom: 4 }}>内部备注</div>
                       )}
                       <div style={{ lineHeight: 1.6 }}>
                         {m.senderType === 'visitor' ? m.content : renderInboxMarkdown(m.content)}
@@ -608,8 +791,17 @@ export function InboxPage() {
                           gap: 12,
                         }}
                       >
-                        <span>
+                        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
                           {m.senderType === 'visitor' ? activeConv.visitorName : m.senderType === 'ai' ? 'AI Agent' : '人工坐席'}
+                          {m.leadCardShown && (
+                            <span
+                              className="badge badge-purple"
+                              style={{ fontSize: 10, padding: '1px 6px' }}
+                              title="本轮回复下方已向访客弹出内联留电引导卡片（仅后台回放可见）"
+                            >
+                              已弹留电卡
+                            </span>
+                          )}
                         </span>
                         {m.confidence !== null && <span className="num">置信度 {Math.round(m.confidence * 100)}%</span>}
                       </div>
@@ -702,6 +894,81 @@ export function InboxPage() {
                   <strong className="num">{Math.round(activeConv.confidence * 100)}%</strong>
                 </div>
               </div>
+
+              {!activeConv.lead && activeConv.unconvertedDiagnosis && (
+                <div
+                  style={{
+                    borderRadius: 10,
+                    padding: 11,
+                    background: '#FFF9FA',
+                    border: '1px solid #FECDD3',
+                    fontSize: 12,
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: 6,
+                  }}
+                >
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                    <strong style={{ color: '#BE123C', display: 'flex', alignItems: 'center', gap: 5 }}>
+                      <AlertTriangle size={13} /> 聊完未留资 · {activeConv.unconvertedDiagnosis.shortLabel}
+                    </strong>
+                    <span className="badge badge-amber num" style={{ fontSize: 10.5 }}>
+                      访客 {activeConv.visitorTurnCount || 1} 轮 ·{' '}
+                      {(activeConv.leadCardShownCount ?? 0) > 0
+                        ? `已弹卡 ${activeConv.leadCardShownCount} 次`
+                        : '未触发弹卡'}
+                    </span>
+                  </div>
+                  <div style={{ color: '#881337', lineHeight: 1.48 }}>
+                    {activeConv.unconvertedDiagnosis.prescription}
+                  </div>
+                  {activeConv.lastVisitorMessage && (
+                    <div
+                      style={{
+                        fontSize: 11.5,
+                        color: 'var(--color-sub)',
+                        background: '#FFFFFF',
+                        border: '1px solid #FFE4E6',
+                        borderRadius: 7,
+                        padding: '6px 8px',
+                      }}
+                    >
+                      <strong>流失前末轮提问：</strong>
+                      {activeConv.lastVisitorMessage}
+                    </div>
+                  )}
+                  <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginTop: 2 }}>
+                    <button
+                      type="button"
+                      className="btn btn-primary btn-sm"
+                      style={{ height: 26, fontSize: 11.5 }}
+                      onClick={() => jumpToPromptTuning(activeConv)}
+                    >
+                      <Sliders size={12} /> 带此问题去调优话术
+                    </button>
+                    {activeConv.unconvertedDiagnosis.actionTarget === 'analytics_or_flow' ? (
+                      <button
+                        type="button"
+                        className="btn btn-sm"
+                        style={{ height: 26, fontSize: 11.5, background: '#FFFFFF' }}
+                        onClick={() => navigate('/ai')}
+                      >
+                        检查流程护栏 →
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        className="btn btn-sm"
+                        style={{ height: 26, fontSize: 11.5, background: '#FFFFFF' }}
+                        disabled={extractFaqMutation.isPending}
+                        onClick={() => extractFaqMutation.mutate()}
+                      >
+                        <FileText size={12} /> 提炼为 FAQ
+                      </button>
+                    )}
+                  </div>
+                </div>
+              )}
 
               {activeConv.lead && (
                 <div
@@ -883,7 +1150,7 @@ export function InboxPage() {
                   }}
                 >
                   <div>
-                    {copilotText || '点击「刷新建议」调用 FastAPI AI 引擎结合当前会话和知识库生成推荐回复。'}
+                    {copilotText || '点击「刷新建议」生成推荐回复'}
                   </div>
                   {copilotText && (
                     <button
@@ -972,7 +1239,7 @@ export function InboxPage() {
                   </div>
                 ) : (
                   <div style={{ fontSize: 12, color: 'var(--color-faint)', background: 'var(--color-wash)', padding: 10, borderRadius: 9 }}>
-                    点击「提炼为 FAQ」，AI 将结合知识库与业务关键词自动判断应新增 FAQ 页面或完善已有 FAQ。
+                    点击「立即提炼」生成或完善 FAQ
                   </div>
                 )}
               </div>

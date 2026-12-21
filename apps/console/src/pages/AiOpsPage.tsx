@@ -236,7 +236,7 @@ export function AiOpsPage() {
               AOP 业务流程 ({procData?.items.length || 0})
             </button>
             <button type="button" className={`seg-tab ${tab === 'guardrails' ? 'on' : ''}`} onClick={() => setTab('guardrails')}>
-              模型路由与护栏
+              安全护栏阈值
             </button>
             <button type="button" className={`seg-tab ${tab === 'connectors' ? 'on' : ''}`} onClick={() => setTab('connectors')}>
               MCP / REST 连接器 ({connData?.items.length || 0})
@@ -271,9 +271,7 @@ export function AiOpsPage() {
     >
       {selectedSiteId !== 'all' && tab !== 'guardrails' && (
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8, marginBottom: 12 }}>
-          <span style={{ fontSize: 12, color: 'var(--color-sub)' }}>
-            按站点作用域筛选（运行时命中范围为“全部生效”）：
-          </span>
+          <span style={{ fontSize: 12, color: 'var(--color-sub)' }}>站点作用域：</span>
           <div className="scope-pills">
             {(
               [
@@ -421,7 +419,7 @@ export function AiOpsPage() {
       {tab === 'guardrails' && (
         <section className="panel">
           <div className="panel-head">
-            <h2>全局模型路由与 Supervisor 确定性护栏</h2>
+            <h2>Supervisor 安全护栏与转人工阈值</h2>
             <div style={{ display: 'flex', gap: 8 }}>
               <Link to="/ai-providers" className="btn btn-sm btn-soft" style={{ textDecoration: 'none' }}>
                 <KeyRound size={13} /> 配置真实 AI API 与 7 场景路由

@@ -1076,7 +1076,7 @@ export function SitesPage() {
                   </span>
                 </div>
                 <div style={{ fontSize: 11.5, color: 'var(--color-sub)', marginTop: 2 }}>
-                  Site Key: <code>{activeSite.siteKey}</code> · 知识范围：{activeSite.kbScope} · 接入探测：
+                  Site Key: <code>{activeSite.siteKey}</code> · 接入探测：
                   {formatRelativeSeen(activeSite.installation?.lastSeenAt)}
                 </div>
               </div>
@@ -1155,7 +1155,7 @@ export function SitesPage() {
               <div>
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8, marginBottom: 8 }}>
                   <span className="field-label" style={{ marginBottom: 0 }}>
-                    站点关联资产枢纽（点击直达并自动切换至该站视角）
+                    站点关联资产
                   </span>
                   <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
                     <a
@@ -1586,7 +1586,7 @@ export function SitesPage() {
                     <div>
                       <div className="field-label" style={{ marginBottom: 3, display: 'flex', alignItems: 'center', gap: 6 }}>
                         <ShieldCheck size={13} color="var(--color-brand)" />
-                        HMAC 签名密钥（仅存放于业务服务端环境变量，切勿写入前端页面）
+                        HMAC 签名密钥
                       </div>
                       <code style={{ fontSize: 12.5 }}>
                         {showSecret ? activeSite.hmacSecret : maskSecret(activeSite.hmacSecret)}
@@ -1753,7 +1753,7 @@ export function SitesPage() {
                     }}
                   >
                     <div className="field-label" style={{ marginBottom: 0 }}>
-                      AI 对外角色与人设（客户聊天窗顶部直接展示，零技术黑话）
+                      AI 对外角色与人设
                     </div>
                     <div className="grid-3">
                       <div>
@@ -1775,7 +1775,7 @@ export function SitesPage() {
                         />
                       </div>
                       <div>
-                        <label className="field-label">形象头像（预设或自定义图片 URL）</label>
+                        <label className="field-label">形象头像</label>
                         <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
                           <select
                             className="select"
@@ -1858,7 +1858,7 @@ export function SitesPage() {
                     </div>
                     <div className="grid-3">
                       <div>
-                        <label className="field-label">核心利益钩子（为何留电话）</label>
+                        <label className="field-label">核心利益钩子</label>
                         <input
                           className="input"
                           value={valueHook}
@@ -1971,7 +1971,7 @@ export function SitesPage() {
                           checked={persistVisitorHistory}
                           onChange={(e) => setPersistVisitorHistory(e.target.checked)}
                         />
-                        客户端刷新后保留聊天记录（关闭则每次打开干净新对话，后台仍自动关联 1/2/3 次来访）
+                        客户端刷新后保留聊天记录
                       </label>
                       <label style={{ display: 'flex', alignItems: 'center', gap: 6, cursor: 'pointer' }}>
                         <input
@@ -1995,7 +1995,7 @@ export function SitesPage() {
                     >
                       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
                         <span className="field-label" style={{ marginBottom: 0, color: 'var(--color-brand)' }}>
-                          关联 Agent 提示词模板（来自「提示词管理」）
+                          关联 Agent 提示词模板
                         </span>
                         <button
                           type="button"
@@ -2023,14 +2023,9 @@ export function SitesPage() {
                           </option>
                         ))}
                       </select>
-                      <div style={{ fontSize: 11.5, color: 'var(--color-sub)' }}>
-                        配置 AI 模型后，在线 Agent 将自动结合所选提示词模板、本站知识库/FAQ 与留电引导策略进行智能回复。
-                      </div>
                     </div>
                     <div>
-                      <label className="field-label">
-                        当前站点额外补充提示词（叠加在所选提示词模板之后，支持 {'{{personaName}}'} / {'{{valueHook}}'} / {'{{slaText}}'} 等变量）
-                      </label>
+                      <label className="field-label">站点补充提示词</label>
                       <textarea
                         className="textarea"
                         rows={3}
@@ -2053,13 +2048,8 @@ export function SitesPage() {
                     }}
                   >
                     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                      <div>
-                        <div className="field-label" style={{ marginBottom: 2 }}>
-                          自定义线索表单与 AI 清洗提取字段（最多 8 个）
-                        </div>
-                        <div style={{ fontSize: 11.5, color: 'var(--color-sub)' }}>
-                          一处配置同时生效：客户留电卡会自动渲染这些字段，AI 结构化清洗引擎也会按此 Schema 从多轮对话中自动补全并归档至「线索管理」。
-                        </div>
+                      <div className="field-label" style={{ marginBottom: 0 }}>
+                        自定义线索表单与 AI 清洗提取字段（最多 8 个）
                       </div>
                       <button
                         type="button"
@@ -2229,13 +2219,8 @@ export function SitesPage() {
                     }}
                   >
                     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                      <div>
-                        <div className="field-label" style={{ marginBottom: 2 }}>
-                          聊天窗快捷按钮（输入框上方常驻，最多 6 个）
-                        </div>
-                        <div style={{ fontSize: 11.5, color: 'var(--color-sub)' }}>
-                          支持「咨询电话秒回热线卡」、「一键弹出留电卡」、「自动提问」和「打开链接」
-                        </div>
+                      <div className="field-label" style={{ marginBottom: 0 }}>
+                        聊天窗快捷按钮（最多 6 个）
                       </div>
                       <button
                         type="button"
@@ -2498,16 +2483,13 @@ export function SitesPage() {
                       </select>
                     </div>
                     <div>
-                      <label className="field-label">允许嵌入域名白名单（逗号/换行分隔，支持 *.example.com）</label>
+                      <label className="field-label">域名白名单</label>
                       <input
                         className="input"
                         value={domainsText}
                         onChange={(e) => setDomainsText(e.target.value)}
                         placeholder="www.example.com, *.example.com, 127.0.0.1:8788"
                       />
-                      <div style={{ fontSize: 11, color: 'var(--color-faint)', marginTop: 4 }}>
-                        已实时启用服务端 Origin 校验：非白名单来源调用将被 HTTP 403 拦截；留空则开放所有域名。
-                      </div>
                     </div>
                   </div>
                   <div>
@@ -2515,7 +2497,7 @@ export function SitesPage() {
                     <textarea className="textarea" rows={3} value={welcome} onChange={(e) => setWelcome(e.target.value)} />
                   </div>
                   <div>
-                    <label className="field-label">首屏推荐提问（每行 1 条，最多 4 条，展示在访客欢迎卡下方）</label>
+                    <label className="field-label">首屏推荐提问（最多 4 条）</label>
                     <textarea
                       className="textarea"
                       rows={3}
@@ -2527,7 +2509,7 @@ export function SitesPage() {
                   <div style={{ display: 'flex', gap: 20, flexWrap: 'wrap' }}>
                     <label style={{ display: 'flex', alignItems: 'center', gap: 6, cursor: 'pointer' }}>
                       <input type="checkbox" checked={spaTracking} onChange={(e) => setSpaTracking(e.target.checked)} />
-                      启用 SPA 路由自动监听（支持 pushState / replaceState / hashchange）
+                      启用 SPA 路由自动监听
                     </label>
                     <label style={{ display: 'flex', alignItems: 'center', gap: 6, cursor: 'pointer' }}>
                       <input type="checkbox" checked={hmacEnabled} onChange={(e) => setHmacEnabled(e.target.checked)} />

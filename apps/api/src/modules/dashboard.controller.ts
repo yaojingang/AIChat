@@ -3,6 +3,12 @@ import { ApiTags } from '@nestjs/swagger';
 import { DatabaseService, DEFAULT_TENANT_ID } from '../db/database.service.js';
 import { RequireScopes } from '../common/auth.types.js';
 import { normalizePlatformFaqSettings } from '../lib/faq-portal-config.js';
+import {
+  buildConvAnalyticsSql,
+  IDLE_COMPLETE_MINUTES,
+  UNCONVERTED_REASON_META,
+  type UnconvertedReasonKey,
+} from '../lib/unconverted-analytics.js';
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const BIZ_TZ = 'Asia/Shanghai';
@@ -90,6 +96,10 @@ export class DashboardController {
     const normRange = range === '30d' ? '30d' : '7d';
     const rangeLabel = normRange === '30d' ? '30日' : '7日';
     const intervalSql = normRange === '30d' ? `INTERVAL '30 days'` : `INTERVAL '7 days'`;
+    const currDayOffset = normRange === '30d' ? 29 : 6;
+    const prevStartDayOffset = normRange === '30d' ? 59 : 13;
+    const prevEndDayOffset = normRange === '30d' ? 30 : 7;
+    const cAnalytics = buildConvAnalyticsSql('c');
 
     const convParams = siteId ? [DEFAULT_TENANT_ID, siteId] : [DEFAULT_TENANT_ID];
     const convSiteFilter = siteId ? ` AND site_id = $2` : '';
@@ -132,6 +142,8 @@ export class DashboardController {
       releasesRes,
       auditsRes,
       jobsRes,
+      unconvertedAggRes,
+      unconvertedSamplesRes,
     ] = await Promise.all([
       // 1. 会话全局聚合（严格互斥状态 + 真实中文/英文情绪枚举 + 东八区今日边界）
       this.db.pool.query(
@@ -174,6 +186,8 @@ export class DashboardController {
           COUNT(DISTINCT c.id) FILTER (WHERE c.status = 'handoff_pending')::int AS pending_count,
           COUNT(c.ai_confidence_avg)::int AS conf_samples,
           ROUND(AVG(c.ai_confidence_avg) * 100, 1) AS avg_conf_pct,
+          COUNT(DISTINCT c.id) FILTER (WHERE ${cAnalytics.isConverted})::int AS converted_conv_count,
+          COUNT(DISTINCT c.id) FILTER (WHERE ${cAnalytics.isUnconverted})::int AS unconverted_conv_count,
           (SELECT COUNT(*)::int FROM leads l WHERE l.tenant_id = $1 AND l.site_id = s.id AND l.status != 'invalid') AS leads_count,
           (SELECT COUNT(*)::int
              FROM qa_evaluations q
@@ -284,7 +298,17 @@ export class DashboardController {
                (SELECT COUNT(*)::int FROM leads l
                   WHERE l.tenant_id = $1${lAliasSiteFilter}
                     AND l.status != 'invalid'
-                    AND (l.created_at AT TIME ZONE '${BIZ_TZ}')::date BETWEEN b.start_day AND b.end_day) AS leads_captured
+                    AND (l.created_at AT TIME ZONE '${BIZ_TZ}')::date BETWEEN b.start_day AND b.end_day) AS leads_captured,
+               (SELECT COUNT(*)::int FROM conversations c
+                  JOIN sites s ON s.id = c.site_id
+                  WHERE c.tenant_id = $1${cAliasSiteFilter}
+                    AND COALESCE(s.chat_mode, 'hybrid') IN ('marketing', 'hybrid')
+                    AND ${cAnalytics.isUnconverted}
+                    AND (c.created_at AT TIME ZONE '${BIZ_TZ}')::date BETWEEN b.start_day AND b.end_day) AS unconverted_mkt,
+               (SELECT COUNT(*)::int FROM conversations c
+                  WHERE c.tenant_id = $1${cAliasSiteFilter}
+                    AND ${cAnalytics.isUnconverted}
+                    AND (c.created_at AT TIME ZONE '${BIZ_TZ}')::date BETWEEN b.start_day AND b.end_day) AS unconverted_all
              FROM buckets b
              ORDER BY b.idx ASC`,
             convParams,
@@ -310,7 +334,17 @@ export class DashboardController {
                (SELECT COUNT(*)::int FROM leads l
                   WHERE l.tenant_id = $1${lAliasSiteFilter}
                     AND l.status != 'invalid'
-                    AND (l.created_at AT TIME ZONE '${BIZ_TZ}')::date = d.day) AS leads_captured
+                    AND (l.created_at AT TIME ZONE '${BIZ_TZ}')::date = d.day) AS leads_captured,
+               (SELECT COUNT(*)::int FROM conversations c
+                  JOIN sites s ON s.id = c.site_id
+                  WHERE c.tenant_id = $1${cAliasSiteFilter}
+                    AND COALESCE(s.chat_mode, 'hybrid') IN ('marketing', 'hybrid')
+                    AND ${cAnalytics.isUnconverted}
+                    AND (c.created_at AT TIME ZONE '${BIZ_TZ}')::date = d.day) AS unconverted_mkt,
+               (SELECT COUNT(*)::int FROM conversations c
+                  WHERE c.tenant_id = $1${cAliasSiteFilter}
+                    AND ${cAnalytics.isUnconverted}
+                    AND (c.created_at AT TIME ZONE '${BIZ_TZ}')::date = d.day) AS unconverted_all
              FROM days d
              ORDER BY d.day ASC`,
             convParams,
@@ -508,6 +542,82 @@ export class DashboardController {
          ORDER BY created_at DESC
          LIMIT 4`,
         [DEFAULT_TENANT_ID],
+      ),
+      // 25. 「聊完但未留资」双视角（获客站点 vs 全部站点）当前周期与上一周期聚合诊断
+      this.db.pool.query(
+        `WITH cal AS (
+           SELECT (NOW() AT TIME ZONE '${BIZ_TZ}')::date AS today_cn
+         ),
+         conv_base AS (
+           SELECT
+             c.id,
+             COALESCE(s.chat_mode, 'hybrid') IN ('marketing', 'hybrid') AS is_mkt,
+             (c.created_at AT TIME ZONE '${BIZ_TZ}')::date >= (cal.today_cn - ${currDayOffset}) AS is_curr,
+             (c.created_at AT TIME ZONE '${BIZ_TZ}')::date BETWEEN (cal.today_cn - ${prevStartDayOffset}) AND (cal.today_cn - ${prevEndDayOffset}) AS is_prev,
+             c.visitor_turn_count,
+             c.lead_card_shown_count,
+             COALESCE(c.entry_channel, 'widget_embedded') AS entry_channel,
+             (${cAnalytics.isConverted}) AS is_converted,
+             (${cAnalytics.isCompleted}) AS is_completed,
+             (${cAnalytics.isUnconverted}) AS is_unconverted,
+             (${cAnalytics.isShallowBounce}) AS is_shallow,
+             (${cAnalytics.isActiveInProgress}) AS is_active_chat,
+             (${cAnalytics.reasonObjection}) AS r_objection,
+             (${cAnalytics.reasonGapOrHandoff}) AS r_gap_handoff,
+             (${cAnalytics.reasonCardIgnored}) AS r_card_ignored,
+             (${cAnalytics.reasonNoInvite}) AS r_no_invite
+           FROM conversations c
+           JOIN sites s ON s.id = c.site_id
+           CROSS JOIN cal
+           WHERE c.tenant_id = $1${cAliasSiteFilter}
+             AND (c.created_at AT TIME ZONE '${BIZ_TZ}')::date >= (cal.today_cn - ${prevStartDayOffset})
+         )
+         SELECT
+           sc.scope,
+           COUNT(b.id) FILTER (WHERE b.is_curr)::int AS curr_total,
+           COUNT(b.id) FILTER (WHERE b.is_curr AND b.is_converted)::int AS curr_converted,
+           COUNT(b.id) FILTER (WHERE b.is_curr AND b.is_unconverted)::int AS curr_unconverted,
+           COUNT(b.id) FILTER (WHERE b.is_curr AND b.is_shallow)::int AS curr_shallow,
+           COUNT(b.id) FILTER (WHERE b.is_curr AND b.is_active_chat)::int AS curr_active,
+           COUNT(b.id) FILTER (WHERE b.is_prev AND b.is_converted)::int AS prev_converted,
+           COUNT(b.id) FILTER (WHERE b.is_prev AND b.is_unconverted)::int AS prev_unconverted,
+           COUNT(b.id) FILTER (WHERE b.is_curr AND b.lead_card_shown_count >= 1 AND (b.is_converted OR b.is_completed))::int AS card_shown_completed,
+           COUNT(b.id) FILTER (WHERE b.is_curr AND b.lead_card_shown_count >= 1 AND NOT b.is_converted AND b.is_completed)::int AS card_ignored_total,
+           ROUND(AVG(b.visitor_turn_count) FILTER (WHERE b.is_curr AND b.is_unconverted), 1) AS avg_turns_unconverted,
+           COUNT(b.id) FILTER (WHERE b.is_curr AND b.r_objection)::int AS reason_objection,
+           COUNT(b.id) FILTER (WHERE b.is_curr AND b.r_gap_handoff)::int AS reason_gap_handoff,
+           COUNT(b.id) FILTER (WHERE b.is_curr AND b.r_card_ignored)::int AS reason_card_ignored,
+           COUNT(b.id) FILTER (WHERE b.is_curr AND b.r_no_invite)::int AS reason_no_invite,
+           COUNT(b.id) FILTER (WHERE b.is_curr AND b.is_unconverted AND b.visitor_turn_count <= 1)::int AS turn1_hi,
+           COUNT(b.id) FILTER (WHERE b.is_curr AND b.is_unconverted AND b.visitor_turn_count = 2)::int AS turn2,
+           COUNT(b.id) FILTER (WHERE b.is_curr AND b.is_unconverted AND b.visitor_turn_count BETWEEN 3 AND 4)::int AS turn3_4,
+           COUNT(b.id) FILTER (WHERE b.is_curr AND b.is_unconverted AND b.visitor_turn_count >= 5)::int AS turn5_plus,
+           COUNT(b.id) FILTER (WHERE b.is_curr AND b.entry_channel = 'widget_embedded' AND b.is_converted)::int AS emb_converted,
+           COUNT(b.id) FILTER (WHERE b.is_curr AND b.entry_channel = 'widget_embedded' AND b.is_unconverted)::int AS emb_unconverted,
+           COUNT(b.id) FILTER (WHERE b.is_curr AND b.entry_channel != 'widget_embedded' AND b.is_converted)::int AS std_converted,
+           COUNT(b.id) FILTER (WHERE b.is_curr AND b.entry_channel != 'widget_embedded' AND b.is_unconverted)::int AS std_unconverted
+         FROM (VALUES ('marketing'), ('all')) AS sc(scope)
+         LEFT JOIN conv_base b ON (sc.scope = 'all' OR b.is_mkt = TRUE)
+         GROUP BY sc.scope`,
+        convParams,
+      ),
+      // 26. 当前统计周期内近期典型「聊完未留资」会话样本
+      this.db.pool.query(
+        `SELECT
+           c.id, c.site_id, c.visitor_turn_count, c.lead_card_shown_count, c.lead_card_first_turn,
+           c.entry_channel, c.last_visitor_message, c.summary, c.updated_at,
+           s.name AS site_name, s.theme_json AS site_theme_json, s.chat_mode,
+           v.name AS visitor_name,
+           (${cAnalytics.reasonCaseExpr}) AS reason_key
+         FROM conversations c
+         JOIN sites s ON s.id = c.site_id
+         JOIN visitors v ON v.id = c.visitor_id
+         WHERE c.tenant_id = $1${cAliasSiteFilter}
+           AND (c.created_at AT TIME ZONE '${BIZ_TZ}')::date >= ((NOW() AT TIME ZONE '${BIZ_TZ}')::date - ${currDayOffset})
+           AND ${cAnalytics.isUnconverted}
+         ORDER BY c.updated_at DESC
+         LIMIT 12`,
+        convParams,
       ),
     ]);
 
@@ -791,6 +901,11 @@ export class DashboardController {
       const siteQa =
         siteQaCount > 0 && row.qa_accuracy !== null ? Number(row.qa_accuracy) : null;
       const siteLeads = Number(row.leads_count ?? 0);
+      const siteConvertedConvs = Number(row.converted_conv_count ?? 0);
+      const siteUnconvertedConvs = Number(row.unconverted_conv_count ?? 0);
+      const siteEngagedDone = siteConvertedConvs + siteUnconvertedConvs;
+      const siteConvConversionPct =
+        siteEngagedDone > 0 ? round1((siteConvertedConvs / siteEngagedDone) * 100) : null;
       const siteKbCount = Number(row.kb_count ?? 0);
       const siteKbSynced = Number(row.kb_synced_count ?? 0);
       const siteKbSyncPct = siteKbCount > 0 ? round1((siteKbSynced / siteKbCount) * 100) : null;
@@ -819,6 +934,9 @@ export class DashboardController {
         avgConfidencePct: siteConf,
         qaAccuracy: siteQa,
         leadsCount: siteLeads,
+        convertedConvCount: siteConvertedConvs,
+        unconvertedCount: siteUnconvertedConvs,
+        convConversionRatePct: siteConvConversionPct,
         faqCount: Number(row.faq_count ?? 0),
         knowledgeCount: siteKbCount,
         healthScore: siteHealth,
@@ -835,7 +953,164 @@ export class DashboardController {
       aiSolved: trendRes.rows.map((r) => Number(r.ai_solved ?? 0)),
       humanHandoff: trendRes.rows.map((r) => Number(r.human_handoff ?? 0)),
       leadsCaptured: trendRes.rows.map((r) => Number(r.leads_captured ?? 0)),
+      unconvertedChats: trendRes.rows.map((r) =>
+        Number((siteId ? r.unconverted_all : r.unconverted_mkt) ?? 0),
+      ),
+      unconvertedChatsMarketing: trendRes.rows.map((r) => Number(r.unconverted_mkt ?? 0)),
+      unconvertedChatsAll: trendRes.rows.map((r) => Number(r.unconverted_all ?? 0)),
     };
+
+    // 构建「聊完但未留资」双视角结构化诊断快照
+    const formattedSamples = unconvertedSamplesRes.rows.map((r) => {
+      const theme = (r.site_theme_json || {}) as Record<string, unknown>;
+      const rk = (String(r.reason_key || 'no_invite') as UnconvertedReasonKey);
+      const meta = UNCONVERTED_REASON_META[rk] || UNCONVERTED_REASON_META.no_invite;
+      return {
+        id: String(r.id),
+        siteId: String(r.site_id),
+        siteName: String(r.site_name || ''),
+        siteShortName: String(theme.shortName || String(r.site_name || '').slice(0, 6)),
+        siteColor: String(theme.themeColor || '#0F62FE'),
+        chatMode: String(r.chat_mode || 'hybrid') as 'service' | 'marketing' | 'hybrid',
+        visitorName: String(r.visitor_name || '匿名访客'),
+        visitorTurnCount: Number(r.visitor_turn_count ?? 1),
+        leadCardShownCount: Number(r.lead_card_shown_count ?? 0),
+        leadCardFirstTurn:
+          r.lead_card_first_turn !== null && r.lead_card_first_turn !== undefined
+            ? Number(r.lead_card_first_turn)
+            : null,
+        reasonKey: meta.key,
+        reasonLabel: meta.shortLabel,
+        entryChannel: String(r.entry_channel || 'widget_embedded'),
+        lastVisitorMessage: String(r.last_visitor_message || ''),
+        summary: String(r.summary || ''),
+        updatedAt: r.updated_at,
+      };
+    });
+
+    const buildUnconvertedScopeView = (scopeKey: 'marketing' | 'all') => {
+      const row =
+        unconvertedAggRes.rows.find((r) => String(r.scope) === scopeKey) || {};
+      const totalConversations = Number(row.curr_total ?? 0);
+      const convertedCount = Number(row.curr_converted ?? 0);
+      const unconvertedCount = Number(row.curr_unconverted ?? 0);
+      const shallowBounceCount = Number(row.curr_shallow ?? 0);
+      const activeInProgressCount = Number(row.curr_active ?? 0);
+      const engagedCompletedTotal = convertedCount + unconvertedCount;
+      const completedAllTotal = engagedCompletedTotal + shallowBounceCount;
+
+      const unconvertedRatePct =
+        engagedCompletedTotal > 0 ? round1((unconvertedCount / engagedCompletedTotal) * 100) : null;
+      const conversionRatePct =
+        engagedCompletedTotal > 0 ? round1((convertedCount / engagedCompletedTotal) * 100) : null;
+
+      const prevConverted = Number(row.prev_converted ?? 0);
+      const prevUnconverted = Number(row.prev_unconverted ?? 0);
+      const prevEngagedTotal = prevConverted + prevUnconverted;
+      const prevUnconvertedRatePct =
+        prevEngagedTotal > 0 ? round1((prevUnconverted / prevEngagedTotal) * 100) : null;
+      const rateDeltaPct =
+        unconvertedRatePct !== null && prevUnconvertedRatePct !== null
+          ? round1(unconvertedRatePct - prevUnconvertedRatePct)
+          : null;
+
+      const cardShownCompletedTotal = Number(row.card_shown_completed ?? 0);
+      const cardIgnoredTotal = Number(row.card_ignored_total ?? 0);
+      const cardDropRatePct =
+        cardShownCompletedTotal > 0
+          ? round1((cardIgnoredTotal / cardShownCompletedTotal) * 100)
+          : null;
+      const shallowBounceRatePct =
+        completedAllTotal > 0 ? round1((shallowBounceCount / completedAllTotal) * 100) : null;
+      const avgTurnsUnconverted =
+        unconvertedCount > 0 && row.avg_turns_unconverted !== null
+          ? Number(row.avg_turns_unconverted)
+          : null;
+
+      const rawReasons: Array<{ key: UnconvertedReasonKey; count: number }> = [
+        { key: 'card_ignored', count: Number(row.reason_card_ignored ?? 0) },
+        { key: 'no_invite', count: Number(row.reason_no_invite ?? 0) },
+        { key: 'objection', count: Number(row.reason_objection ?? 0) },
+        { key: 'gap_or_handoff', count: Number(row.reason_gap_handoff ?? 0) },
+      ];
+      rawReasons.sort((a, b) => b.count - a.count);
+
+      const reasons = rawReasons.map((item) => {
+        const meta = UNCONVERTED_REASON_META[item.key];
+        return {
+          key: meta.key,
+          label: meta.label,
+          shortLabel: meta.shortLabel,
+          color: meta.color,
+          count: item.count,
+          sharePct: unconvertedCount > 0 ? round1((item.count / unconvertedCount) * 100) : 0,
+          prescription: meta.prescription,
+          actionLabel: meta.actionLabel,
+          actionTarget: meta.actionTarget,
+        };
+      });
+
+      const embConv = Number(row.emb_converted ?? 0);
+      const embUnconv = Number(row.emb_unconverted ?? 0);
+      const embTot = embConv + embUnconv;
+      const stdConv = Number(row.std_converted ?? 0);
+      const stdUnconv = Number(row.std_unconverted ?? 0);
+      const stdTot = stdConv + stdUnconv;
+
+      const samples =
+        scopeKey === 'marketing'
+          ? formattedSamples.filter((s) => s.chatMode !== 'service').slice(0, 5)
+          : formattedSamples.slice(0, 5);
+
+      return {
+        totalConversations,
+        convertedCount,
+        unconvertedCount,
+        shallowBounceCount,
+        activeInProgressCount,
+        engagedCompletedTotal,
+        unconvertedRatePct,
+        conversionRatePct,
+        prevUnconvertedRatePct,
+        rateDeltaPct,
+        cardShownCompletedTotal,
+        cardIgnoredTotal,
+        cardDropRatePct,
+        shallowBounceRatePct,
+        avgTurnsUnconverted,
+        turnDepth: {
+          turn1HighIntent: Number(row.turn1_hi ?? 0),
+          turn2: Number(row.turn2 ?? 0),
+          turn3To4: Number(row.turn3_4 ?? 0),
+          turn5Plus: Number(row.turn5_plus ?? 0),
+        },
+        entryComparison: [
+          {
+            group: 'embedded' as const,
+            label: '页内悬浮窗',
+            engagedTotal: embTot,
+            unconvertedCount: embUnconv,
+            convertedCount: embConv,
+            unconvertedRatePct: embTot > 0 ? round1((embUnconv / embTot) * 100) : null,
+          },
+          {
+            group: 'standalone' as const,
+            label: '独立对话页 / 门户',
+            engagedTotal: stdTot,
+            unconvertedCount: stdUnconv,
+            convertedCount: stdConv,
+            unconvertedRatePct: stdTot > 0 ? round1((stdUnconv / stdTot) * 100) : null,
+          },
+        ],
+        reasons,
+        recentSamples: samples,
+      };
+    };
+
+    const mktUnconvertedView = buildUnconvertedScopeView('marketing');
+    const allUnconvertedView = buildUnconvertedScopeView('all');
+    const defaultUnconvertedScope: 'marketing' | 'all' =
+      activeSite && activeSite.chatMode === 'service' ? 'all' : 'marketing';
 
     const sceneRoutes = SCENE_CATALOG.map((item) => {
       const route = routeMap.get(item.scene);
@@ -956,6 +1231,10 @@ export class DashboardController {
         totalUsers: Number(extraStats.rows[0]?.total_users_cnt ?? 0),
         totalLeads: leadsTotal,
         newLeads: Number(extraStats.rows[0]?.new_leads_cnt ?? 0),
+        unconvertedChats:
+          defaultUnconvertedScope === 'all'
+            ? allUnconvertedView.unconvertedCount
+            : mktUnconvertedView.unconvertedCount,
         knowledgeGaps: gapCount,
         tokens7d: Number(extraStats.rows[0]?.tokens_7d ?? 0),
         totalKeywords: Number(extraStats.rows[0]?.total_keywords ?? 0),
@@ -1151,6 +1430,16 @@ export class DashboardController {
         })),
       },
       trends,
+      unconvertedAnalytics: {
+        range: normRange,
+        idleThresholdMinutes: IDLE_COMPLETE_MINUTES,
+        defaultScope: defaultUnconvertedScope,
+        activeSiteChatMode: activeSite?.chatMode || null,
+        marketingSitesCount: visibleSites.filter((s) => s.chatMode !== 'service').length,
+        serviceSitesCount: visibleSites.filter((s) => s.chatMode === 'service').length,
+        marketing: mktUnconvertedView,
+        all: allUnconvertedView,
+      },
       sites: visibleSites,
     };
   }

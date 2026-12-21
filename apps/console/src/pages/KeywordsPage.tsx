@@ -259,7 +259,6 @@ export function KeywordsPage() {
             <span className="badge badge-blue">词库生效中</span>
           </div>
           <div className="metric-val num">{summary?.total ?? 0}</div>
-          <div className="metric-foot">用于引导 AI 提炼高频问答与规范 FAQ 标题</div>
         </div>
         <div className="metric-card">
           <div className="metric-top">
@@ -267,7 +266,6 @@ export function KeywordsPage() {
             <span className="badge badge-red">重点覆盖</span>
           </div>
           <div className="metric-val num">{summary?.highPriority ?? 0}</div>
-          <div className="metric-foot">转化核心词、计费政策与关键接入能力</div>
         </div>
         <div className="metric-card">
           <div className="metric-top">
@@ -292,14 +290,13 @@ export function KeywordsPage() {
             <span className="badge badge-amber">可一键生成</span>
           </div>
           <div className="metric-val num">{summary?.uncovered ?? 0}</div>
-          <div className="metric-foot">点击行内「AI 补全 FAQ」即可基于知识库建页</div>
         </div>
       </div>
 
       {/* Filters & Table */}
       <section className="panel">
         <div className="panel-head" style={{ flexWrap: 'wrap' }}>
-          <h2>业务关键词与核心参考词台账 ({items.length})</h2>
+          <h2>业务关键词台账 ({items.length})</h2>
           <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
             <input
               className="input"
@@ -392,7 +389,7 @@ export function KeywordsPage() {
               <th style={{ width: '24%' }}>核心关键词与同义词</th>
               <th>分类 / 站点</th>
               <th>优先级</th>
-              <th style={{ width: '24%' }}>业务口径提示（AI 参考）</th>
+              <th style={{ width: '24%' }}>业务口径提示</th>
               <th>FAQ 覆盖状态</th>
               <th>命中</th>
               <th>操作</th>
@@ -601,7 +598,7 @@ export function KeywordsPage() {
                 />
               </div>
               <div>
-                <label className="field-label">业务口径与回答参考提示（供 AI 生成 FAQ 时对齐）</label>
+                <label className="field-label">业务口径提示</label>
                 <textarea
                   className="textarea"
                   rows={3}

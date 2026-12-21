@@ -430,7 +430,6 @@ export function UsersPage() {
             <span className="badge badge-green">启用 {summary?.activeUsers ?? 0}</span>
           </div>
           <div className="metric-val num">{summary?.totalUsers ?? 0}</div>
-          <div className="metric-foot">支持管理员与普通用户分级权限</div>
         </div>
         <div className="metric-card">
           <div className="metric-top">
@@ -438,7 +437,6 @@ export function UsersPage() {
             <span className="badge badge-purple">超级 / 运营</span>
           </div>
           <div className="metric-val num">{summary?.adminUsers ?? 0}</div>
-          <div className="metric-foot">拥有后台管理、配置与运维权限</div>
         </div>
         <div className="metric-card">
           <div className="metric-top">
@@ -446,7 +444,6 @@ export function UsersPage() {
             <span className="badge badge-gray">日常协作</span>
           </div>
           <div className="metric-val num">{summary?.regularUsers ?? 0}</div>
-          <div className="metric-foot">可登录处理会话、线索、知识库与修改密码</div>
         </div>
         <div className="metric-card">
           <div className="metric-top">
@@ -455,7 +452,7 @@ export function UsersPage() {
           </div>
           <div className="metric-val num">{summary?.totalLogs ?? 0}</div>
           <div className="metric-foot">
-            登录安全 {summary?.loginLogs ?? 0} 条 · 业务操作 {summary?.operationLogs ?? 0} 条
+            登录 {summary?.loginLogs ?? 0} · 操作 {summary?.operationLogs ?? 0}
           </div>
         </div>
       </div>
@@ -945,12 +942,7 @@ export function UsersPage() {
                 >
                   <UserPlus size={17} />
                 </div>
-                <div>
-                  <h3 style={{ margin: 0, fontSize: 15 }}>新增后台用户</h3>
-                  <div style={{ fontSize: 11.5, color: 'var(--color-faint)', marginTop: 1 }}>
-                    创建后可直接使用用户名和初始密码登录管理后台
-                  </div>
-                </div>
+                <h3 style={{ margin: 0, fontSize: 15 }}>新增后台用户</h3>
               </div>
               <button
                 type="button"
@@ -985,13 +977,9 @@ export function UsersPage() {
                     value={newUsername}
                     onChange={(e) => setNewUsername(e.target.value)}
                   />
-                  {usernameInvalid ? (
+                  {usernameInvalid && (
                     <div style={{ fontSize: 11, color: 'var(--status-red)', marginTop: 4 }}>
                       至少 2 位，仅支持字母、数字、点、下划线或短横线
-                    </div>
-                  ) : (
-                    <div style={{ fontSize: 11, color: 'var(--color-faint)', marginTop: 4 }}>
-                      用于后台登录，不区分大小写
                     </div>
                   )}
                 </div>

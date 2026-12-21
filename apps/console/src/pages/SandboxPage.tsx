@@ -1215,7 +1215,6 @@ export function SandboxPage() {
           <aside className="panel" style={{ display: 'flex', flexDirection: 'column', minHeight: 0 }}>
             <div className="panel-head">
               <h3>后台策略与联调日志</h3>
-              <span className="badge badge-gray">仅管理员可见</span>
             </div>
             <div
               className="panel-body"
@@ -1289,7 +1288,7 @@ export function SandboxPage() {
               </div>
 
               <div>
-                <div className="field-label">后台实时事件流（前端永不暴露置信度与技术黑话）</div>
+                <div className="field-label">后台实时事件流</div>
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
                   {logs.map((l, i) => (
                     <div

@@ -563,11 +563,15 @@ export function TrendComboSvg({
   aiSolved,
   humanHandoff,
   leadsCaptured,
+  unconvertedChats,
+  showUnconverted = true,
 }: {
   labels: string[];
   aiSolved: number[];
   humanHandoff: number[];
   leadsCaptured: number[];
+  unconvertedChats?: number[];
+  showUnconverted?: boolean;
 }) {
   const { showTip, moveTip, hideTip } = useChartTip();
   const [hoverIdx, setHoverIdx] = useState<number | null>(null);
@@ -575,6 +579,10 @@ export function TrendComboSvg({
   if (!labels.length) {
     return <div className="od-viz-empty">暂无趋势数据</div>;
   }
+
+  const unconvSeries = unconvertedChats && unconvertedChats.length === labels.length
+    ? unconvertedChats
+    : labels.map(() => 0);
 
   const W = 580;
   const H = 224;
@@ -584,7 +592,13 @@ export function TrendComboSvg({
   const padB = 30;
   const chartW = W - padL - padR;
   const chartH = H - padT - padB;
-  const rawMax = Math.max(...aiSolved, ...humanHandoff, ...leadsCaptured, 4);
+  const rawMax = Math.max(
+    ...aiSolved,
+    ...humanHandoff,
+    ...leadsCaptured,
+    ...(showUnconverted ? unconvSeries : [0]),
+    4,
+  );
   const maxVal = Math.ceil((rawMax * 1.2) / 4) * 4;
 
   const xAt = (i: number) =>
@@ -593,6 +607,7 @@ export function TrendComboSvg({
 
   const aiPts = aiSolved.map((v, i) => `${xAt(i).toFixed(1)},${yAt(v).toFixed(1)}`).join(' ');
   const huPts = humanHandoff.map((v, i) => `${xAt(i).toFixed(1)},${yAt(v).toFixed(1)}`).join(' ');
+  const ucPts = unconvSeries.map((v, i) => `${xAt(i).toFixed(1)},${yAt(v).toFixed(1)}`).join(' ');
   const aiArea = `${xAt(0).toFixed(1)},${padT + chartH} ${aiPts} ${xAt(labels.length - 1).toFixed(1)},${padT + chartH}`;
   const barW = Math.min(18, Math.max(8, (chartW / labels.length) * 0.28));
 
@@ -601,8 +616,11 @@ export function TrendComboSvg({
     const ai = aiSolved[i] ?? 0;
     const hu = humanHandoff[i] ?? 0;
     const ld = leadsCaptured[i] ?? 0;
+    const uc = unconvSeries[i] ?? 0;
     const tot = ai + hu;
     const rate = tot > 0 ? `${Math.round((ai / tot) * 100)}%` : '--';
+    const engagedWindow = ld + uc;
+    const unconvRate = engagedWindow > 0 ? `${Math.round((uc / engagedWindow) * 100)}%` : '--';
     const payload: TipPayload = {
       title: `统计窗口 · ${labels[i]}`,
       color: '#0F62FE',
@@ -610,6 +628,7 @@ export function TrendComboSvg({
         { label: 'AI 独立解决', value: `${ai} 条`, color: '#0F62FE' },
         { label: '人工接管协同', value: `${hu} 条`, color: '#F97316' },
         { label: '新增留资线索', value: `${ld} 条`, color: '#0E9F6E' },
+        { label: '聊完未留资', value: `${uc} 条 (${unconvRate})`, color: '#E11D48' },
         { label: 'AI 解决率', value: rate },
       ],
     };
@@ -693,6 +712,17 @@ export function TrendComboSvg({
         strokeLinejoin="round"
         strokeLinecap="round"
       />
+      {showUnconverted && (
+        <polyline
+          points={ucPts}
+          fill="none"
+          stroke="#E11D48"
+          strokeWidth="2"
+          strokeDasharray="2.5 2.5"
+          strokeLinejoin="round"
+          strokeLinecap="round"
+        />
+      )}
 
       {/* Hover crosshair */}
       {hoverIdx !== null && (
@@ -731,6 +761,18 @@ export function TrendComboSvg({
           strokeWidth={hoverIdx === i ? 2.4 : 1.8}
         />
       ))}
+      {showUnconverted &&
+        unconvSeries.map((v, i) => (
+          <circle
+            key={`u-${i}`}
+            cx={xAt(i)}
+            cy={yAt(v)}
+            r={hoverIdx === i ? 4.5 : 3}
+            fill="#FFFFFF"
+            stroke="#E11D48"
+            strokeWidth={hoverIdx === i ? 2.4 : 1.8}
+          />
+        ))}
 
       {/* X labels */}
       {labels.map((lb, i) => (
@@ -1135,7 +1177,6 @@ export function WaffleGridSvg({
           {filled}%
         </div>
         <div className="od-waffle-label">{label}</div>
-        <div className="od-waffle-sub">{subLabel}</div>
       </div>
     </div>
   );

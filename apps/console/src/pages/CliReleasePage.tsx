@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { useSearchParams } from 'react-router-dom';
+import { Navigate, useSearchParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   ArrowRight,
@@ -22,6 +22,7 @@ import {
 } from 'lucide-react';
 import { Layout } from '../components/Layout';
 import {
+  ActorInfo,
   apiFetch,
   AuditLogItem,
   CliDeviceItem,
@@ -124,6 +125,7 @@ export function CliReleasePage() {
     'auth:admin',
   ]);
   const [downloading, setDownloading] = useState(false);
+  const [showSecurityDocs, setShowSecurityDocs] = useState(false);
   const [toast, setToast] = useState('');
 
   const showToast = (msg: string) => {
@@ -131,9 +133,19 @@ export function CliReleasePage() {
     setTimeout(() => setToast(''), 2800);
   };
 
+  const { data: meData, isLoading: isMeLoading } = useQuery({
+    queryKey: ['auth-me'],
+    queryFn: () => apiFetch<{ actor: ActorInfo | null }>('/api/v1/auth/me'),
+    staleTime: 60_000,
+  });
+
+  const isAgent = meData?.actor?.role === 'agent';
+  const canQueryAdminCli = !isMeLoading && !isAgent;
+
   const { data: skillMeta } = useQuery({
     queryKey: ['cli-skill-meta'],
     queryFn: () => apiFetch<SkillMetaResponse>('/api/v1/cli/skill-meta'),
+    enabled: canQueryAdminCli,
   });
 
   const {
@@ -143,7 +155,7 @@ export function CliReleasePage() {
   } = useQuery({
     queryKey: ['cli-pair-detail', pairCodeParam],
     queryFn: () => apiFetch<{ item: PendingPairItem }>(`/api/v1/cli/pair/${pairCodeParam}`),
-    enabled: Boolean(pairCodeParam),
+    enabled: canQueryAdminCli && Boolean(pairCodeParam),
     retry: false,
   });
 
@@ -162,12 +174,14 @@ export function CliReleasePage() {
   const { data: pendingPairs } = useQuery({
     queryKey: ['cli-pending-pairs'],
     queryFn: () => apiFetch<{ items: PendingPairItem[] }>('/api/v1/cli/pair/pending'),
+    enabled: canQueryAdminCli,
     refetchInterval: 5000,
   });
 
   const { data: devicesData } = useQuery({
     queryKey: ['cli-devices'],
     queryFn: () => apiFetch<{ items: CliDeviceItem[] }>('/api/v1/cli/devices'),
+    enabled: canQueryAdminCli,
   });
 
   const { data: releasesData } = useQuery({
@@ -180,19 +194,19 @@ export function CliReleasePage() {
             : ''
         }`,
       ),
-    enabled: tab === 'releases',
+    enabled: canQueryAdminCli && tab === 'releases',
   });
 
   const { data: faqThemesData } = useQuery({
     queryKey: ['faq-portal-themes'],
     queryFn: () => apiFetch<{ items: FaqPortalThemeItem[] }>('/api/v1/releases/faq-portal/themes'),
-    enabled: tab === 'releases' && releaseTarget === 'faq-portal',
+    enabled: canQueryAdminCli && tab === 'releases' && releaseTarget === 'faq-portal',
   });
 
   const { data: auditData } = useQuery({
     queryKey: ['audit-logs'],
     queryFn: () => apiFetch<{ items: AuditLogItem[] }>('/api/v1/audit?limit=60'),
-    enabled: tab === 'audit',
+    enabled: canQueryAdminCli && tab === 'audit',
   });
 
   const approveMutation = useMutation({
@@ -347,6 +361,10 @@ omnidesk web deploy --target console --dry-run --json`;
     revokeMutation.mutate(d.id);
   };
 
+  if (isAgent) {
+    return <Navigate to="/users" replace />;
+  }
+
   return (
     <Layout
       toolbarActions={
@@ -401,11 +419,11 @@ omnidesk web deploy --target console --dry-run --json`;
             <KeyRound size={14} />
           </div>
           <div className="kpi-value num">{activeDevices.length}</div>
-          <div className="kpi-sub">
-            {latestActiveDevice?.lastUsedAt
-              ? `最近活跃：${latestActiveDevice.name} · ${formatTime(latestActiveDevice.lastUsedAt)}`
-              : `累计 ${allDevices.length} 台记录 · 随时可一键吊销`}
-          </div>
+          {latestActiveDevice?.lastUsedAt && (
+            <div className="kpi-sub">
+              最近活跃：{latestActiveDevice.name} · {formatTime(latestActiveDevice.lastUsedAt)}
+            </div>
+          )}
         </div>
 
         <div
@@ -427,11 +445,7 @@ omnidesk web deploy --target console --dry-run --json`;
           >
             {pendingList.length}
           </div>
-          <div className="kpi-sub">
-            {pendingList.length > 0
-              ? '有终端正在等待授权确认，点击前往审批'
-              : '每 5 秒自动刷新，配对短码 10 分钟内有效'}
-          </div>
+          {pendingList.length > 0 && <div className="kpi-sub">点击前往审批</div>}
         </div>
 
         <div className="kpi-card">
@@ -444,10 +458,6 @@ omnidesk web deploy --target console --dry-run --json`;
             <span className={`badge ${skillMeta?.bundleAvailable ? 'badge-green' : 'badge-amber'}`}>
               {skillMeta?.bundleAvailable ? '单文件已就绪' : '待构建 CLI'}
             </span>
-          </div>
-          <div className="kpi-sub">
-            最低兼容 CLI v{skillMeta?.minCompatibleCliVersion || '1.0.0'}
-            {skillMeta?.cliBundleSha256 ? ` · SHA256 ${skillMeta.cliBundleSha256.slice(0, 10)}...` : ''}
           </div>
         </div>
 
@@ -474,7 +484,6 @@ omnidesk web deploy --target console --dry-run --json`;
           >
             <code>{serverUrl}</code>
           </div>
-          <div className="kpi-sub">下载 Skill 安装包时会自动注入此实例地址</div>
         </div>
       </div>
 
@@ -653,7 +662,7 @@ omnidesk web deploy --target console --dry-run --json`;
             <div className="panel-head">
               <h2>
                 <Sparkles size={15} style={{ verticalAlign: -2, marginRight: 6 }} />
-                CLI 与 AI Skill 连接全流程（4 步完成安全绑定）
+                CLI 与 AI Skill 连接流程
               </h2>
               <button
                 type="button"
@@ -671,16 +680,16 @@ omnidesk web deploy --target console --dry-run --json`;
                     <span className="cli-step-title">下载配套 Skill 包</span>
                   </div>
                   <p className="cli-step-desc">
-                    点击下载压缩包，内置 <code>SKILL.md</code>、命令手册、零依赖单文件 <code>omnidesk.mjs</code> 及当前实例地址模板。
+                    <code>omnidesk-admin-skill.zip</code>
                   </p>
                 </div>
                 <div className="cli-step-card">
                   <div className="cli-step-head">
                     <span className="cli-step-num">2</span>
-                    <span className="cli-step-title">一键安装到本机与 AI 客户端</span>
+                    <span className="cli-step-title">一键安装到本机</span>
                   </div>
                   <p className="cli-step-desc">
-                    运行 <code>install.sh all</code>（或 Windows <code>install.ps1</code>），自动注册全局 <code>omnidesk</code> 命令与 Skill 目录。
+                    <code>bash scripts/install.sh all</code>
                   </p>
                 </div>
                 <div className="cli-step-card">
@@ -689,16 +698,16 @@ omnidesk web deploy --target console --dry-run --json`;
                     <span className="cli-step-title">终端发起设备配对</span>
                   </div>
                   <p className="cli-step-desc">
-                    运行 <code>omnidesk auth login</code> 生成 10 分钟有效的 <code>OMD-XXXXXX</code> 短码与直达审批链接，终端保持等待。
+                    <code>omnidesk auth login</code>
                   </p>
                 </div>
                 <div className="cli-step-card">
                   <div className="cli-step-head">
                     <span className="cli-step-num">4</span>
-                    <span className="cli-step-title">后台审批绑定永久令牌</span>
+                    <span className="cli-step-title">后台审批绑定令牌</span>
                   </div>
                   <p className="cli-step-desc">
-                    管理员在「CLI 设备授权」勾选权限域并点击批准，终端自动落盘至 <code>~/.omnidesk/credentials.json</code>（权限 0600）。
+                    <code>~/.omnidesk/credentials.json</code>
                   </p>
                 </div>
               </div>
@@ -717,9 +726,6 @@ omnidesk web deploy --target console --dry-run --json`;
                   <span className="badge badge-green">v{skillVersion}</span>
                 </div>
                 <div className="panel-body" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-                  <p style={{ margin: 0, color: 'var(--color-sub)', lineHeight: 1.6 }}>
-                    下载后的 Skill 包与本系统全量后台能力实时对齐（涵盖站点、会话协同、营销线索与 AI 清洗、知识库、FAQ 中心、关键词库、模型配置、质检分析及页面零停机发版/回滚），可同时用于终端运维与 Codex / Claude Code / Antigravity 等 AI 工作台。
-                  </p>
                   <div className="cli-meta-grid">
                     <div className="cli-meta-item">
                       <span>实例 API 地址</span>
@@ -792,9 +798,6 @@ omnidesk web deploy --target console --dry-run --json`;
                   </button>
                 </div>
                 <div className="panel-body" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-                  <p style={{ margin: 0, fontSize: 12, color: 'var(--color-sub)', lineHeight: 1.55 }}>
-                    将下方文案直接发给 Codex、Claude Code、Antigravity 或 Cursor，AI 会自动引导完成 Skill 安装、发起配对请求并把审批短码交给你确认：
-                  </p>
                   <div className="cli-prompt-box">{aiGuidePrompt}</div>
                   <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
                     <div className="field-label" style={{ marginBottom: 0 }}>
@@ -847,7 +850,7 @@ omnidesk web deploy --target console --dry-run --json`;
                 <div className="panel-body" style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
                   <div className="grid-2" style={{ gap: 10 }}>
                     <div>
-                      <label className="field-label">自定义设备名称（便于后台识别）</label>
+                      <label className="field-label">设备名称</label>
                       <input
                         className="input"
                         value={deviceNameInput}
@@ -856,7 +859,7 @@ omnidesk web deploy --target console --dry-run --json`;
                       />
                     </div>
                     <div>
-                      <label className="field-label">Profile 名称（多环境隔离）</label>
+                      <label className="field-label">Profile 名称</label>
                       <input
                         className="input"
                         value={profileInput}
@@ -893,9 +896,7 @@ omnidesk web deploy --target console --dry-run --json`;
                   </div>
 
                   <div>
-                    <div className="field-label">
-                      第 2 步：在终端发起设备配对（随后回到本页「CLI 设备授权」批准）
-                    </div>
+                    <div className="field-label">第 2 步：终端发起设备配对</div>
                     <div className="cli-code-wrap">
                       <div className="cli-code-bar">
                         <span>执行后输出 OMD-XXXXXX 短码并自动轮询等待批准</span>
@@ -926,10 +927,6 @@ omnidesk web deploy --target console --dry-run --json`;
                       </div>
                       <pre className="cli-code-pre">{verifyCmd}</pre>
                     </div>
-                  </div>
-
-                  <div className="cli-security-note">
-                    <strong>多环境提示：</strong>若你同时管理本地与线上多套 AIChat 实例，可为不同环境设置不同 <code>--profile</code>（如 <code>local</code> / <code>prod</code>），日常通过 <code>omnidesk auth profiles</code> 查看、<code>omnidesk auth use prod</code> 一键切换。
                   </div>
                 </div>
               </section>
@@ -997,7 +994,6 @@ omnidesk web deploy --target console --dry-run --json`;
                 <Search size={15} style={{ verticalAlign: -2, marginRight: 6 }} />
                 输入配对短码快速核验与授权
               </h2>
-              <span className="badge badge-blue">支持跨设备 / 跨浏览器手动审批</span>
             </div>
             <div className="panel-body">
               <form
@@ -1014,9 +1010,6 @@ omnidesk web deploy --target console --dry-run --json`;
                 <button type="submit" className="btn btn-primary">
                   <ShieldCheck size={14} /> 核验并审批短码
                 </button>
-                <span style={{ fontSize: 12, color: 'var(--color-sub)' }}>
-                  终端运行 <code>omnidesk auth login</code> 后会显示 <code>OMD-XXXXXX</code> 短码；也可直接点击终端输出的审批链接自动进入。
-                </span>
               </form>
             </div>
           </section>
@@ -1244,89 +1237,102 @@ omnidesk web deploy --target console --dry-run --json`;
             )}
           </section>
 
-          {/* Authorization & Binding Mechanism Explanation */}
-          <div className="grid-2">
-            <section className="panel">
-              <div className="panel-head">
-                <h2>
-                  <Lock size={15} style={{ verticalAlign: -2, marginRight: 6 }} />
-                  授权绑定工作机制与安全保障
-                </h2>
-              </div>
-              <div className="panel-body" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-                <div className="cli-flow-list">
-                  <div className="cli-flow-item">
-                    <span className="cli-step-num">1</span>
-                    <div style={{ fontSize: 12, lineHeight: 1.55 }}>
-                      <strong>临时短码配对（免在终端输密码）</strong>
-                      <div style={{ color: 'var(--color-sub)' }}>
-                        终端执行 <code>omnidesk auth login</code> 后，仅申请 10 分钟有效的配对短码（<code>OMD-XXXXXX</code>）与一次性轮询密钥，管理员全程在已登录的后台网页中完成核验。
-                      </div>
-                    </div>
-                  </div>
-                  <div className="cli-flow-item">
-                    <span className="cli-step-num">2</span>
-                    <div style={{ fontSize: 12, lineHeight: 1.55 }}>
-                      <strong>一次性签发永久令牌（omd_dev_）</strong>
-                      <div style={{ color: 'var(--color-sub)' }}>
-                        后台批准后，服务端签发 <code>omd_dev_</code> 前缀永久设备令牌；终端拉取成功后服务端立即清空临时密文，数据库仅永久保留令牌的 <strong>SHA-256 哈希值</strong>，明文永不落库。
-                      </div>
-                    </div>
-                  </div>
-                  <div className="cli-flow-item">
-                    <span className="cli-step-num">3</span>
-                    <div style={{ fontSize: 12, lineHeight: 1.55 }}>
-                      <strong>本机 0600 隔离存储与多 Profile 切换</strong>
-                      <div style={{ color: 'var(--color-sub)' }}>
-                        凭据保存在本机 <code>~/.omnidesk/credentials.json</code>（文件权限强制 <code>0600</code>），支持多环境 Profile 隔离。AI Skill 内置红线，严禁读取或泄露该凭据文件。
-                      </div>
-                    </div>
-                  </div>
-                  <div className="cli-flow-item">
-                    <span className="cli-step-num">4</span>
-                    <div style={{ fontSize: 12, lineHeight: 1.55 }}>
-                      <strong>全量审计留痕与秒级吊销拦截</strong>
-                      <div style={{ color: 'var(--color-sub)' }}>
-                        每条 CLI 写操作与发版均记录操作设备与来源 IP 至审计日志；点击「吊销令牌」后立即写入 Redis 黑名单，该设备请求秒级返回 <code>401</code> 失效。
-                      </div>
-                    </div>
-                  </div>
-                </div>
-              </div>
-            </section>
-
-            <section className="panel">
-              <div className="panel-head">
-                <h2>
-                  <ShieldCheck size={15} style={{ verticalAlign: -2, marginRight: 6 }} />
-                  4 大权限域（Scopes）授权说明
-                </h2>
-              </div>
-              <div className="panel-body" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-                <div className="cli-scope-list">
-                  {ALL_SCOPES.map((sc) => (
-                    <div key={sc.id} className="cli-scope-card">
-                      <div style={{ minWidth: 0 }}>
-                        <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
-                          <span className={`badge ${sc.badgeClass}`}>{sc.id}</span>
-                          <strong style={{ fontSize: 12.5 }}>{sc.name}</strong>
-                        </div>
-                        <div style={{ fontSize: 12, color: 'var(--color-sub)', marginTop: 4, lineHeight: 1.5 }}>
-                          {sc.desc}
-                        </div>
-                      </div>
-                      <span className="badge badge-gray" style={{ flexShrink: 0 }}>
-                        {sc.recommend}
-                      </span>
-                    </div>
-                  ))}
-                </div>
-                <div className="cli-security-note">
-                  <strong>最小权限原则建议：</strong>仅需数据分析或报表巡检的设备，可只勾选 <code>read</code>；日常 AI 客服与知识库运营设备建议勾选 <code>read + ops:write</code>；仅在受信任的研发工作站开放 <code>web:deploy</code> 与 <code>auth:admin</code>。
-                </div>
-              </div>
-            </section>
+          {/* Collapsible Authorization & Binding Mechanism Explanation */}
+          <div>
+            <button
+              type="button"
+              className="btn btn-sm"
+              onClick={() => setShowSecurityDocs((v) => !v)}
+            >
+              <Lock size={13} />{' '}
+              {showSecurityDocs ? '收起安全机制与 4 大权限域说明' : '查看安全机制与 4 大权限域说明'}
+            </button>
           </div>
+
+          {showSecurityDocs && (
+            <div className="grid-2">
+              <section className="panel">
+                <div className="panel-head">
+                  <h2>
+                    <Lock size={15} style={{ verticalAlign: -2, marginRight: 6 }} />
+                    授权绑定工作机制与安全保障
+                  </h2>
+                </div>
+                <div className="panel-body" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+                  <div className="cli-flow-list">
+                    <div className="cli-flow-item">
+                      <span className="cli-step-num">1</span>
+                      <div style={{ fontSize: 12, lineHeight: 1.55 }}>
+                        <strong>临时短码配对（免在终端输密码）</strong>
+                        <div style={{ color: 'var(--color-sub)' }}>
+                          终端执行 <code>omnidesk auth login</code> 后，仅申请 10 分钟有效的配对短码（<code>OMD-XXXXXX</code>）与一次性轮询密钥，管理员全程在已登录的后台网页中完成核验。
+                        </div>
+                      </div>
+                    </div>
+                    <div className="cli-flow-item">
+                      <span className="cli-step-num">2</span>
+                      <div style={{ fontSize: 12, lineHeight: 1.55 }}>
+                        <strong>一次性签发永久令牌（omd_dev_）</strong>
+                        <div style={{ color: 'var(--color-sub)' }}>
+                          后台批准后，服务端签发 <code>omd_dev_</code> 前缀永久设备令牌；终端拉取成功后服务端立即清空临时密文，数据库仅永久保留令牌的 <strong>SHA-256 哈希值</strong>，明文永不落库。
+                        </div>
+                      </div>
+                    </div>
+                    <div className="cli-flow-item">
+                      <span className="cli-step-num">3</span>
+                      <div style={{ fontSize: 12, lineHeight: 1.55 }}>
+                        <strong>本机 0600 隔离存储与多 Profile 切换</strong>
+                        <div style={{ color: 'var(--color-sub)' }}>
+                          凭据保存在本机 <code>~/.omnidesk/credentials.json</code>（文件权限强制 <code>0600</code>），支持多环境 Profile 隔离。AI Skill 内置红线，严禁读取或泄露该凭据文件。
+                        </div>
+                      </div>
+                    </div>
+                    <div className="cli-flow-item">
+                      <span className="cli-step-num">4</span>
+                      <div style={{ fontSize: 12, lineHeight: 1.55 }}>
+                        <strong>全量审计留痕与秒级吊销拦截</strong>
+                        <div style={{ color: 'var(--color-sub)' }}>
+                          每条 CLI 写操作与发版均记录操作设备与来源 IP 至审计日志；点击「吊销令牌」后立即写入 Redis 黑名单，该设备请求秒级返回 <code>401</code> 失效。
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </section>
+
+              <section className="panel">
+                <div className="panel-head">
+                  <h2>
+                    <ShieldCheck size={15} style={{ verticalAlign: -2, marginRight: 6 }} />
+                    4 大权限域（Scopes）授权说明
+                  </h2>
+                </div>
+                <div className="panel-body" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+                  <div className="cli-scope-list">
+                    {ALL_SCOPES.map((sc) => (
+                      <div key={sc.id} className="cli-scope-card">
+                        <div style={{ minWidth: 0 }}>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                            <span className={`badge ${sc.badgeClass}`}>{sc.id}</span>
+                            <strong style={{ fontSize: 12.5 }}>{sc.name}</strong>
+                          </div>
+                          <div style={{ fontSize: 12, color: 'var(--color-sub)', marginTop: 4, lineHeight: 1.5 }}>
+                            {sc.desc}
+                          </div>
+                        </div>
+                        <span className="badge badge-gray" style={{ flexShrink: 0 }}>
+                          {sc.recommend}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                  <div className="cli-security-note">
+                    <strong>最小权限原则建议：</strong>仅需数据分析或报表巡检的设备，可只勾选 <code>read</code>；日常 AI 客服与知识库运营设备建议勾选 <code>read + ops:write</code>；仅在受信任的研发工作站开放 <code>web:deploy</code> 与 <code>auth:admin</code>。
+                  </div>
+                </div>
+              </section>
+            </div>
+          )}
         </div>
       )}
 
@@ -1494,7 +1500,7 @@ omnidesk web deploy --target console --dry-run --json`;
       {tab === 'audit' && (
         <section className="panel">
           <div className="panel-head">
-            <h2>操作审计日志（管理后台 + CLI 全量留痕）</h2>
+            <h2>操作审计日志</h2>
           </div>
           <table className="data-table">
             <thead>
